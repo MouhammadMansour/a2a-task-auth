@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+# Local secrets (tokens, CA and keys) and generated run data
+.local/
+runs/
+.env

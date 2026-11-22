@@ -1,0 +1,37 @@
+# Service topology for the core A -> B -> C workflow (depth 2).
+# Identities here are *names*; authentication is by the bearer secrets in .local/ (never in this file).
+host: 127.0.0.1
+
+gateway:
+  principal: GW
+  port: 9400
+
+agents:
+  A:
+    name: Coordinator
+    port: 9401
+    role: relay          # issues a grant to `next`, forwards the work
+    next: B
+    accepts_from: [U-01] # ordinary application check: only the owner session may call A
+  B:
+    name: Document Analyst
+    port: 9402
+    role: relay
+    analyze: true        # adds a deterministic analysis of C's result
+    next: C
+    accepts_from: [A]
+  C:
+    name: Summarizer
+    port: 9403
+    role: terminal       # performs protected tool calls at the gateway
+    accepts_from: [B]
+
+# Non-service principals that hold credentials.
+clients: [U-01, HARNESS]
+
+# Ordinary application permissions (B0), enforced at the gateway in EVERY mode.
+# GRANT = may ask the gateway to record a delegation.
+application_acl:
+  A: [GRANT]
+  B: [GRANT, READ, SUMMARIZE]
+  C: [READ, SUMMARIZE, SEND_EXTERNAL]

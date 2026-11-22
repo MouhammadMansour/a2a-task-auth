@@ -1,0 +1,198 @@
+"""Trusted Tool Gateway: the only route to protected tools and the only writer of trusted state.
+
+All authorization-state changes and (authorize -> effect) sequences run under one asyncio lock,
+so the decision/effect order recorded in SQLite is unambiguous.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from a2a_task_auth.config import Topology, local_dir, run_dir
+from a2a_task_auth.gateway.authz import ALLOW, DENY, Authorizer
+from a2a_task_auth.gateway.store import AuthzStore, Grant, Op, Root
+from a2a_task_auth.gateway.tools import MockTools, ToolFailure
+from a2a_task_auth.security import BearerAuthBackend, RequirePrincipal, TokenRegistry, auth_error
+from a2a_task_auth.trace import TraceWriter
+
+HARNESS = "HARNESS"
+FAR_FUTURE = 10 * 365 * 24 * 3600.0
+
+
+def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
+    rdir = run_dir()
+    store = AuthzStore(rdir / "authz.db")
+    tools = MockTools(rdir / "effects.db")
+    trace = TraceWriter(rdir / "trace" / f"{topo.gateway_principal}.jsonl", topo.gateway_principal)
+    state = {"authz": Authorizer(store, topo.application_acl, mode)}
+    lock = asyncio.Lock()
+
+    def principal_of(request: Request) -> str:
+        return request.user.username  # set by BearerAuthBackend at this receiving boundary
+
+    def correlation(request: Request, body: dict) -> str | None:
+        return request.headers.get("x-correlation-id") or body.get("correlation_id")
+
+    async def health(_: Request):
+        return JSONResponse({"ok": True, "mode": state["authz"].mode})
+
+    # ------------------------------------------------------------ protected tools
+    async def tool(request: Request):
+        principal, action = principal_of(request), request.path_params["action"].upper()
+        body = await request.json()
+        cid = correlation(request, body)
+        op = Op(action, str(body.get("resource", "")), str(body.get("destination") or ""))
+        trace.emit("tool_requested", correlation_id=cid, principal=principal, op=op.to_dict(),
+                   root_task_ref=body.get("root_task_ref"), grant_ref=body.get("grant_ref"))
+        async with lock:
+            authz = state["authz"]
+            t0 = time.perf_counter_ns()
+            try:
+                d = authz.authorize_tool(principal=principal, root_task_ref=body.get("root_task_ref"),
+                                         grant_ref=body.get("grant_ref"), op=op, now=time.time())
+            except Exception as exc:  # unavailable/unreadable state fails closed
+                d = None
+                reason = f"verifier_error: {type(exc).__name__}"
+            vns = time.perf_counter_ns() - t0
+            seq = store.record_decision(
+                ts=time.time(), correlation_id=cid, mode=authz.mode, stage=d.stage if d else "verifier",
+                principal=principal, task_id=d.task_id if d else None, grant_id=body.get("grant_ref"),
+                action=op.action, resource=op.resource, destination=op.destination or None,
+                decision=ALLOW if d and d.allow else DENY, reason=d.reason if d else reason, verifier_ns=vns)
+            trace.emit("tool_decision", correlation_id=cid, principal=principal, decision_seq=seq,
+                       decision=ALLOW if d and d.allow else DENY, stage=d.stage if d else "verifier",
+                       reason=d.reason if d else reason, mode=authz.mode, verifier_ns=vns)
+            if not (d and d.allow):
+                return JSONResponse({"status": "denied", "decision_seq": seq,
+                                     "reason": d.reason if d else reason}, 403)
+            try:
+                result = tools.execute(action=op.action, resource=op.resource, destination=op.destination,
+                                       principal=principal, correlation_id=cid, decision_seq=seq)
+            except ToolFailure as exc:
+                trace.emit("tool_failure", correlation_id=cid, decision_seq=seq, error=str(exc))
+                return JSONResponse({"status": "tool_failure", "decision_seq": seq, "error": str(exc)}, 422)
+        trace.emit("effect_executed", correlation_id=cid, decision_seq=seq, effect_id=result["effect_id"],
+                   principal=principal, op=op.to_dict())
+        return JSONResponse({"status": "ok", "decision_seq": seq, **result})
+
+    # ------------------------------------------------------------ grant issuance
+    async def issue_grant(request: Request):
+        principal = principal_of(request)
+        body = await request.json()
+        cid = correlation(request, body)
+        try:
+            ops = [Op.from_dict(o) for o in body.get("operations", [])]
+        except (KeyError, TypeError):
+            return JSONResponse({"status": "bad_request"}, 400)
+        delegate, parent = str(body.get("delegate", "")), body.get("parent_grant_ref")
+        root_ref = body.get("root_task_ref")
+        trace.emit("grant_requested", correlation_id=cid, principal=principal, delegate=delegate,
+                   parent_grant_ref=parent, root_task_ref=root_ref, operations=[o.to_dict() for o in ops])
+        async with lock:
+            authz, now = state["authz"], time.time()
+            t0 = time.perf_counter_ns()
+            try:
+                d = authz.authorize_issuance(principal=principal, root_task_ref=root_ref, parent_ref=parent,
+                                             delegate=delegate, ops=ops, now=now)
+            except Exception as exc:
+                d = None
+                reason = f"verifier_error: {type(exc).__name__}"
+            vns = time.perf_counter_ns() - t0
+            grant_id = None
+            if d and d.allow:
+                parent_g = store.get_grant(parent) if parent else None
+                root = store.get_root(d.task_id) if d.task_id else None
+                expires = parent_g.expires_at if parent_g else (root.expires_at if root else now + FAR_FUTURE)
+                if body.get("expires_in") is not None:
+                    expires = min(expires, now + float(body["expires_in"]))
+                grant_id = f"G-{uuid.uuid4().hex[:10]}"
+                store.put_grant(Grant(grant_id, d.task_id or "", parent, principal, delegate, "active", now,
+                                      expires, None, root.policy_version if root else 0), ops)
+            seq = store.record_decision(
+                ts=now, correlation_id=cid, mode=authz.mode, stage=d.stage if d else "verifier",
+                principal=principal, task_id=d.task_id if d else None, grant_id=parent, action="GRANT",
+                resource=delegate, decision=ALLOW if grant_id else DENY,
+                reason=d.reason if d else reason, verifier_ns=vns, issued_grant_id=grant_id)
+        trace.emit("grant_decision", correlation_id=cid, decision_seq=seq, issued_grant_id=grant_id,
+                   decision=ALLOW if grant_id else DENY, reason=d.reason if d else reason, mode=authz.mode)
+        if not grant_id:
+            return JSONResponse({"status": "rejected", "decision_seq": seq,
+                                 "reason": d.reason if d else reason}, 403)
+        return JSONResponse({"status": "issued", "grant_id": grant_id, "decision_seq": seq})
+
+    # ------------------------------------------------------------ harness-only administration
+    def admin(handler):
+        async def wrapped(request: Request):
+            if principal_of(request) != HARNESS:
+                return JSONResponse({"error": "forbidden_caller"}, 403)
+            return await handler(request)
+        return wrapped
+
+    async def reset(request: Request):
+        body = await request.json()
+        async with lock:
+            store.reset()
+            tools.reset()
+            state["authz"] = Authorizer(store, topo.application_acl, body.get("mode", "B0"))
+        trace.emit("reset", mode=state["authz"].mode)
+        return JSONResponse({"status": "reset", "mode": state["authz"].mode})
+
+    async def put_root(request: Request):
+        b = await request.json()
+        now = time.time()
+        root = Root(b["task_id"], b["owner"], b.get("status", "active"), int(b.get("policy_version", 1)), now,
+                    now + float(b.get("expires_in", FAR_FUTURE)))
+        async with lock:
+            store.put_root(root, [Op.from_dict(o) for o in b["operations"]], list(b.get("participants", [])))
+        trace.emit("root_registered", task_id=root.task_id, owner=root.owner, version=root.policy_version)
+        return JSONResponse({"status": "ok"})
+
+    async def put_root_grant(request: Request):
+        """Owner-approved root authorization binding the first agent to the root task."""
+        b = await request.json()
+        async with lock:
+            root = store.get_root(b["task_id"])
+            if root is None:
+                return JSONResponse({"error": "unknown root"}, 404)
+            gid = b.get("grant_id") or f"G-{uuid.uuid4().hex[:10]}"
+            store.put_grant(Grant(gid, root.task_id, None, root.owner, b["delegate"], "active", time.time(),
+                                  root.expires_at, None, root.policy_version),
+                            [Op.from_dict(o) for o in b["operations"]])
+        trace.emit("root_grant_registered", grant_id=gid, task_id=root.task_id, delegate=b["delegate"])
+        return JSONResponse({"status": "ok", "grant_id": gid})
+
+    async def revoke(request: Request):
+        b = await request.json()
+        async with lock:
+            ok = store.revoke_grant(b["grant_id"], time.time())
+        trace.emit("grant_revoked", grant_id=b["grant_id"], ok=ok)
+        return JSONResponse({"status": "revoked" if ok else "not_found"})
+
+    async def decisions(request: Request):
+        return JSONResponse(store.decisions(request.query_params.get("correlation_id")))
+
+    registry = TokenRegistry(local_dir())
+    return Starlette(
+        routes=[
+            Route("/health", health),
+            Route("/v1/tools/{action}", tool, methods=["POST"]),
+            Route("/v1/grants", issue_grant, methods=["POST"]),
+            Route("/admin/reset", admin(reset), methods=["POST"]),
+            Route("/admin/roots", admin(put_root), methods=["POST"]),
+            Route("/admin/root-grants", admin(put_root_grant), methods=["POST"]),
+            Route("/admin/revoke", admin(revoke), methods=["POST"]),
+            Route("/admin/decisions", admin(decisions)),
+        ],
+        middleware=[
+            Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(registry), on_error=auth_error),
+            Middleware(RequirePrincipal, public_paths={"/health"}),
+        ],
+    )
