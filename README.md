@@ -10,8 +10,9 @@ records independently observed effects.
 py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
 .venv\Scripts\python.exe -m a2a_task_auth.harness.setup_local   # local CA + tokens into .local\
-.venv\Scripts\python.exe -m pytest -q                           # 12 passed
+.venv\Scripts\python.exe -m pytest -q                           # 42 passed
 .venv\Scripts\python.exe -m a2a_task_auth.harness.demo          # benign A->B->C run with trace
+.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment    # matched READ(DOC-7) pair: B1 vs B2
 ```
 
 Docs: `docs/architecture.md`, `docs/threat_model.md`, `docs/decisions.md`, `docs/implementation_status.md`,

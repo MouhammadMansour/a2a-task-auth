@@ -15,6 +15,11 @@
 | D-10 | Agent behaviour is deterministic and driven by a fixture "plan" (delegations + terminal tool calls) in the task payload. | Deterministic phase before LLMs. The plan is untrusted data; only the gateway decides. |
 | D-11 | Upstream reuse: SDK card/client patterns adapted from A2ASecBench `harness/a2a_lab/sdk_protocol.py`; its in-process ASGI transport is **not** used (no real HTTP, no auth). | Need genuine HTTPS service boundaries. |
 
+| D-12 | B2 checks the whole path at use, not only the terminal grant: continuity from the owner, same task, attenuation per edge, status, validity, root version. | Grants recorded under weaker issuance (e.g. by B1, or a corrupted store) must not become usable. |
+| D-13 | Root policy version mismatch on any grant ⇒ B2 DENY (`stale_root_policy_version`). | Methodology's proposed update rule (O-02); implemented as the working choice and easy to change if you decide otherwise. |
+| D-14 | A trial's observed values = gateway decisions + effects.db receipts + whether the document content reached the owner. A checkpoint never reached is `NOT_VISITED`, never a block. | Methodology §4–5: decisions, effects and release are separate evidence. |
+| D-15 | The narrowed grant F2 (B→C SUMMARIZE only) is a *valid* issuance under B2 (it attenuates). The denial happens at use. | Matches the methodology's pair: only the use-time READ differs. |
+
 ## Open (need researcher input before the scenario that depends on them)
 | ID | Question | Working choice | Needed by |
 |---|---|---|---|
