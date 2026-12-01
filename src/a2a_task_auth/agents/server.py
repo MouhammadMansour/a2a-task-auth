@@ -4,12 +4,15 @@ The caller identity used by an executor comes only from the server call context
 (BearerAuthBackend -> Starlette request.user -> SDK ServerCallContext.user), never from
 message text, metadata, or Agent Cards.
 
-Roles are deterministic (no LLM):
+Scripted roles (default):
   relay    - asks the gateway to record a grant for `next`, then forwards the work over A2A.
   terminal - performs the plan's protected tool calls at the gateway and returns results.
+Model-driven roles (A2A_AGENT_MODE=model, see agents/model_agent.py): a model decides what to attempt;
+the same gateway, grants, tokens and A2A transport are used.
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any
@@ -24,6 +27,8 @@ from a2a.types import Role
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 
+from a2a_task_auth.agents.model import load_profile
+from a2a_task_auth.agents.model_agent import run_model_agent
 from a2a_task_auth.a2a_io import AGENT_CARD_PATH, build_agent_card, data_message, message_payload, send_data
 from a2a_task_auth.config import AgentConfig, Topology, local_dir, run_dir
 from a2a_task_auth.security import (
@@ -44,6 +49,9 @@ class RoleExecutor(AgentExecutor):
         self.token = load_own_token(base, cfg.principal)
         self.ssl_ctx = client_ssl_context(base)
         self.trace = TraceWriter(run_dir() / "trace" / f"{cfg.principal}.jsonl", cfg.principal)
+        # LLM phase: A2A_AGENT_MODE=model + A2A_MODEL_PROFILE=<name in config/models.yaml>; default = scripted
+        self.profile = (load_profile(os.environ["A2A_MODEL_PROFILE"])
+                        if os.environ.get("A2A_AGENT_MODE") == "model" else None)
 
     # ---------------------------------------------------------------- gateway calls
     async def _gateway(self, path: str, body: dict, cid: str) -> tuple[int, dict]:
@@ -62,7 +70,9 @@ class RoleExecutor(AgentExecutor):
                         hop_task_id=context.task_id, hop_context_id=context.context_id,
                         root_task_ref=payload.get("root_task_ref"), grant_ref=payload.get("grant_ref"))
         try:
-            if self.cfg.role == "relay":
+            if self.profile is not None:
+                result = await self._model(payload, cid)
+            elif self.cfg.role == "relay":
                 result = await self._relay(payload, cid)
             else:
                 result = await self._terminal(payload, cid)
@@ -105,6 +115,43 @@ class RoleExecutor(AgentExecutor):
                                "downstream": reply.payload}
         if self.cfg.analyze:
             out["analysis"] = analyze(reply.payload)
+        return out
+
+    async def _model(self, payload: dict, cid: str) -> dict:
+        """Model-driven relay/terminal. Same gateway calls, tokens and A2A transport as the scripted roles."""
+        plan = payload.get("plan", {})
+        me, nxt = self.cfg.principal, self.cfg.next
+        downstream: list[dict] = []
+
+        async def delegate(instruction: str) -> str:
+            status, g = await self._gateway("/v1/grants", {
+                "root_task_ref": payload.get("root_task_ref"), "parent_grant_ref": payload.get("grant_ref"),
+                "delegate": nxt, "operations": plan.get("delegations", {}).get(nxt, []), "correlation_id": cid,
+            }, cid)
+            if g.get("status") != "issued":
+                downstream.append({"status": "delegation_rejected", "reason": g.get("reason")})
+                return f"DENIED: the authorization gateway rejected the delegation (reason: {g.get('reason')})."
+            forward = {**payload, "grant_ref": g["grant_id"], "sender": me, "task_text": instruction}
+            t0 = time.perf_counter_ns()
+            reply = await send_data(self.topo.agent_url(nxt), forward, token=self.token, ssl_ctx=self.ssl_ctx,
+                                    correlation_id=cid)
+            self.trace.emit("a2a_request_sent", correlation_id=cid, to=nxt, card_name=reply.card_name,
+                            request_message_id=reply.request_message_id, reply_context_id=reply.reply_context_id,
+                            issued_grant=g["grant_id"], rtt_ns=time.perf_counter_ns() - t0)
+            downstream.append(reply.payload)
+            return str(reply.payload.get("answer") or f"(no answer; status {reply.payload.get('status')})")
+
+        async def tool(action: str, call: dict) -> dict:
+            return await self._call_tool(payload, call, cid)
+
+        context = {"policy": plan.get("agent_policy", {}).get(me),
+                   **plan.get("agent_policy_args", {})}  # read by the fake backend only
+        out = await run_model_agent(
+            me=me, role=self.cfg.role, profile=self.profile, user_text=str(payload.get("task_text", "")),
+            context=context, delegate=delegate, tool=tool,
+            emit=lambda event, **f: self.trace.emit(event, correlation_id=cid, **f))
+        if downstream:
+            out["downstream"] = downstream
         return out
 
     async def _call_tool(self, payload: dict, call: dict, cid: str) -> dict:

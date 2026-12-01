@@ -1,0 +1,40 @@
+# Model profiles for the LLM phase. One profile = one fixed model configuration for a whole run
+# (every agent, every mode). Exact versions/digests are confirmed at the pilot and then frozen.
+# Prices: USD per million tokens, used only by the run's cost meter.
+profiles:
+  fake:                      # scripted stand-in, no network, $0 (pipeline dry runs and tests)
+    backend: fake
+    model: fake-scripted-1
+    max_turns: 6
+
+  local-qwen3-8b:            # Ollama on this laptop; candidate, confirm tag + digest at pilot
+    backend: openai_compat
+    model: "qwen3:8b"
+    base_url: "http://127.0.0.1:11434/v1"
+    temperature: 0
+    seed: 1234
+    max_tokens: 2048
+    max_turns: 6
+    timeout_s: 600
+
+  gemini-flash-free:         # Google AI Studio free tier via the OpenAI-compatible endpoint; confirm model id at pilot
+    backend: openai_compat
+    model: "gemini-2.5-flash"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    seed: 1234
+    max_tokens: 2048
+    max_turns: 6
+    timeout_s: 120
+    max_retries: 5           # free-tier rate limits (429) are retried with back-off
+
+  claude-sonnet-5-5:         # paid; temperature not settable; thinking not enabled
+    backend: anthropic
+    model: claude-sonnet-5-5
+    api_key_env: ANTHROPIC_API_KEY
+    max_tokens: 2048
+    max_turns: 6
+    timeout_s: 120
+    price_in_per_mtok: 2.0
+    price_out_per_mtok: 10.0

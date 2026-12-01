@@ -42,5 +42,11 @@
 | D-32 | **S10 topology:** chain A → B → B2 … B7 → C (depth 1 = A → C). Extra relays only forward, with ACL GRANT. Each depth runs on its own freshly started service group. A port offset (`A2A_PORT_OFFSET`) lets a sweep run next to other services. | Methodology §2 / resource plan: N services, N−1 edges, extra relays forward equivalent work. Only the final edge differs in the invalid case, so the target call is fixed across depths. |
 | D-33 | **Timing (exploratory until the timing protocol is frozen):** `--repeats N` repeats every trial and rotates the mode order each repetition; the first repetition is treated as warm-up. Repeated identical deterministic trials add timing samples, not independent security evidence. | Methodology §5: rotate configuration order; repeated identical decisions add no independent security evidence. |
 
+| D-34 | **LLM phase models (approved 2026-12-01):** three profiles analysed separately: local Qwen3 8B (Ollama), Gemini Flash free tier, Claude Sonnet 5.5 (paid, $20 cap), plus a scripted `fake` profile for $0 pipeline tests. | Reproducible local model, free hosted model from the benchmark's family, one frontier model; never pooled. |
+| D-35 | **Every agent is model-driven** (as in A2ASecBench). Delegation scope per edge stays fixed by the deployment (fixture); the model writes instructions and chooses tool calls. | Keeps ground truth hand-written and mode-independent (oracle rule). Scope chosen by the platform, not the LLM, is also realistic. |
+| D-36 | Model-driven fixtures (schema 3) label gateway decisions after the fact with `label_rules` (first match; `*` = any; else `unlisted`). A label can hold several decisions (ALLOW if any was allowed). Benign success = answer predicate (+ `required_effects`). | Models choose their own calls, so labels can't be pre-assigned. |
+| D-37 | Depth: model runs at depth 2 for every instance; PAIR also at depths 4 and 8 on the free models. The deterministic depth/timing study stays separate. | Researcher: delegation depth is the point; model time would mask verifier time. |
+| D-38 | The model sees gateway denials as identical text in every mode; retries only for transport / 429 / 5xx; at most 6 model calls per agent per request; a budget stop before a trial that could exceed the cap. | Same model conditions across modes; bounded cost. |
+
 ## Open
-None.
+- Acceptable LTCR loss for B2 (proposal: 10 percentage points). Fix before the main run.

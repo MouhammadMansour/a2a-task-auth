@@ -6,11 +6,25 @@
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 
 import uvicorn
 
-from a2a_task_auth.config import load_topology, local_dir
+from a2a_task_auth.config import PROJECT_ROOT, load_topology, local_dir
 from a2a_task_auth.security import server_cert_files
+
+
+def load_dotenv(path: Path = PROJECT_ROOT / ".env") -> None:
+    """Load KEY=VALUE lines from the git-ignored .env (model API keys) without overriding the environment.
+    Values are never printed or logged."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -18,6 +32,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("kind", choices=["gateway", "agent"])
     ap.add_argument("principal", nargs="?")
     args = ap.parse_args(argv)
+    load_dotenv()
     topo = load_topology()
     if args.kind == "gateway":
         from a2a_task_auth.gateway.app import build_gateway

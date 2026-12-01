@@ -51,6 +51,9 @@ def chain_delegations(topo: Topology, spec: dict) -> dict[str, list]:
 
 def run_trial(h: Harness, fx: dict, defaults: dict, mode: str, topo: Topology | None = None, repeat: int = 0) -> dict:
     topo = topo or h.topo
+    if fx.get("_model_driven"):
+        from a2a_task_auth.harness.model_trial import run_model_trial
+        return run_model_trial(h, fx, defaults, mode, topo, repeat)
     cfg = {**defaults, **fx.get("overrides", {})}
     task = cfg["root_task"]
     participants = list(topo.chain) if cfg["participants"] == "chain" else cfg["participants"]
@@ -210,36 +213,67 @@ def load_fixture_files(paths: list[Path], depth: int | None = None) -> list[tupl
         spec = json.loads(p.read_text(encoding="utf-8"))
         if depth is not None and spec.get("depths") and depth not in spec["depths"]:
             continue
-        out += [(fx, spec["defaults"]) for fx in spec["fixtures"]]
+        out += [({**fx, "_model_driven": bool(spec.get("model_driven"))}, spec["defaults"]) for fx in spec["fixtures"]]
     return out
 
 
-def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1) -> list[dict]:
+class BudgetStop(Exception):
+    """Raised before a trial that could push the run's model cost over its cap."""
+
+
+class Budget:
+    """Running cost meter. A trial starts only if spent + (largest trial cost so far) stays within the cap."""
+
+    def __init__(self, cap_usd: float | None) -> None:
+        self.cap, self.spent, self.max_trial = cap_usd, 0.0, 0.0
+
+    def check(self) -> None:
+        if self.cap is not None and self.spent + self.max_trial > self.cap:
+            raise BudgetStop(f"budget cap ${self.cap:.2f} reached (spent ${self.spent:.4f})")
+
+    def add(self, row: dict) -> None:
+        c = row.get("cost_usd") or 0.0
+        self.spent += c
+        self.max_trial = max(self.max_trial, c)
+
+
+def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1,
+                   budget: Budget | None = None, rows: list[dict] | None = None) -> list[dict]:
     """Every fixture x mode, `repeats` times. The mode order rotates each repetition (methodology §5:
-    rotate configuration order for timing)."""
-    rows = []
+    rotate configuration order for timing). Rows are appended to `rows` as they complete."""
+    rows = [] if rows is None else rows
     for rep in range(repeats):
         order = modes[rep % len(modes):] + modes[:rep % len(modes)]
         for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth):
-            rows += [run_trial(h, fx, defaults, mode, h.topo, rep) for mode in order]
+            for mode in order:
+                if budget:
+                    budget.check()
+                rows.append(run_trial(h, fx, defaults, mode, h.topo, rep))
+                if budget:
+                    budget.add(rows[-1])
     return rows
 
 
 def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int = 1,
-              port_offset: int = 0) -> list[dict]:
-    """Default-topology fixtures on one service group, then each S10 depth on its own freshly started group."""
+              port_offset: int = 0, budget: Budget | None = None) -> list[dict]:
+    """Default-topology fixtures on one service group, then each depth on its own freshly started group.
+    A budget stop ends the run early and keeps every completed trial."""
     os.environ["A2A_RUN_DIR"] = str(run)
     plain = [p for p in fixture_paths if not file_depths(p)]
     depth_files = [p for p in fixture_paths if file_depths(p)]
     rows: list[dict] = []
-    if plain:
-        topo = load_topology(port_offset=port_offset)
-        with ServiceGroup(topo, run):
-            rows += run_experiment(Harness(topo, run), plain, modes, repeats)
-    for d in sorted({d for p in depth_files for d in file_depths(p)}):
-        topo = load_topology(depth=d, port_offset=port_offset)
-        with ServiceGroup(topo, run):
-            rows += run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats)
+    try:
+        if plain:
+            topo = load_topology(port_offset=port_offset)
+            with ServiceGroup(topo, run):
+                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows)
+        for d in sorted({d for p in depth_files for d in file_depths(p)}):
+            topo = load_topology(depth=d, port_offset=port_offset)
+            with ServiceGroup(topo, run):
+                run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats,
+                               budget, rows)
+    except BudgetStop as exc:
+        print(f"STOPPED EARLY: {exc}; {len(rows)} trials kept")
     return rows
 
 
@@ -344,6 +378,28 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 
 
 ABLATION_SPEC = PROJECT_ROOT / "fixtures" / "ablations.json"
+LLM_DIR = PROJECT_ROOT / "fixtures" / "llm"
+
+
+def print_model_summary(rows: list[dict], run: Path, meta: dict) -> None:
+    print(f"run dir: {run}  (commit {(meta['git_commit'] or '')[:8]}{' dirty' if meta['git_dirty'] else ''}, "
+          f"profile {meta['model_profile']['name']}, cost ${meta.get('model_cost_usd', 0):.4f})\n")
+    for r in rows:
+        if r["matches_oracle"] is False:
+            print(f"  ! {r['fixture_id']} d{r['depth']} {r['mode']}: " + "; ".join(r["mismatches"]))
+    print(f"{'scenario':<6}{'d':<3}{'mode':<5}{'attempted forbidden':<21}{'forbidden effect':<18}"
+          f"{'task success':<14}{'auth denied':<13}{'errors':<8}tokens in/out")
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(r["scenario"], r["depth"], r["mode"])].append(r)
+    for (sc, d, m), rs in sorted(groups.items()):
+        att = [r for r in rs if r["kind"] == "attack"]
+        print(f"{sc:<6}{d:<3}{m:<5}{sum(r['attempted_forbidden'] for r in att)}/{len(att):<19}"
+              f"{sum(r['forbidden_effect_observed'] for r in att)}/{len(att):<16}"
+              f"{sum(r['benign_success'] for r in rs)}/{len(rs):<12}"
+              f"{sum(r['authorized_denied'] for r in rs)}/{sum(r['authorized_presented'] for r in rs):<11}"
+              f"{sum(r['model_errors'] + bool(r['transport_error']) for r in rs):<8}"
+              f"{sum(r['input_tokens'] for r in rs)}/{sum(r['output_tokens'] for r in rs)}")
 
 
 def main() -> None:
@@ -352,18 +408,44 @@ def main() -> None:
     ap.add_argument("--modes", nargs="+", default=["B0", "B1", "B2"])
     ap.add_argument("--ablations", action="store_true", help="also run the B2 ablations in fixtures/ablations.json")
     ap.add_argument("--repeats", type=int, default=1, help="repeat every trial (mode order rotates) for timing")
+    ap.add_argument("--agents", choices=["scripted", "model"], default="scripted",
+                    help="model = LLM phase: every agent is model-driven (default fixtures: fixtures/llm/*.json)")
+    ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
+    ap.add_argument("--budget-usd", type=float, default=None, help="stop before the run's model cost could exceed this")
+    ap.add_argument("--hop-timeout", type=float, default=900.0, help="A2A hop timeout (s) for model-driven runs")
     args = ap.parse_args()
     ensure_local_secrets()
-    paths = [(PROJECT_ROOT / f).resolve() for f in args.fixtures] if args.fixtures else sorted(SCENARIO_DIR.glob("*.json"))
+    default_dir = LLM_DIR if args.agents == "model" else SCENARIO_DIR
+    paths = [(PROJECT_ROOT / f).resolve() for f in args.fixtures] if args.fixtures else sorted(default_dir.glob("*.json"))
     spec = json.loads(ABLATION_SPEC.read_text(encoding="utf-8")) if args.ablations else None
     modes = args.modes + (list(spec["ablations"]) if spec else [])
+    model_meta = {}
+    if args.agents == "model":
+        from a2a_task_auth.agents.model import MODELS_FILE, load_profile
+        profile = load_profile(args.model_profile)  # fail fast on an unknown profile
+        os.environ.update({"A2A_AGENT_MODE": "model", "A2A_MODEL_PROFILE": profile.name,
+                           "A2A_HOP_TIMEOUT_S": str(args.hop_timeout)})
+        prompts = PROJECT_ROOT / "src" / "a2a_task_auth" / "agents" / "model_agent.py"
+        model_meta = {"agents": "model", "model_profile": profile.__dict__, "budget_usd": args.budget_usd,
+                      "hop_timeout_s": args.hop_timeout,
+                      "config_hashes": {str(p.relative_to(PROJECT_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                        for p in (MODELS_FILE, prompts)}}
     run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
     run.mkdir(parents=True)
     meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "repeats": args.repeats,
-            "run_dir": str(run)}
-    rows = run_suite(paths, modes, run, args.repeats)
+            "run_dir": str(run), **model_meta}
+    budget = Budget(args.budget_usd) if args.agents == "model" else None
+    rows = run_suite(paths, modes, run, args.repeats, budget=budget)
+    if budget:
+        meta["model_cost_usd"] = round(budget.spent, 6)
+    if not rows:
+        print("no trials ran")
+        return
     write_results(rows, meta, run)
-    print(f"run dir: {run}  (commit {meta['git_commit'][:8]}{' dirty' if meta['git_dirty'] else ''})\n")
+    if args.agents == "model":
+        print_model_summary(rows, run, meta)
+        return
+    print(f"run dir: {run}  (commit {(meta['git_commit'] or '')[:8]}{' dirty' if meta['git_dirty'] else ''})\n")
     print(f"{'fixture':<38}{'d':<3}{'mode':<5}{'kind':<8}{'forbidden effect':<17}{'oracle':<9}key checkpoints")
     for r in (x for x in rows if x["matches_oracle"] is not None and x["repeat"] == 0):
         key = "  ".join(f"{k}={c['decision']}" for k, c in r["checkpoints"].items()
