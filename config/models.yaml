@@ -1,43 +1,59 @@
 # Model profiles for the LLM phase. One profile = one fixed model configuration for a whole run
-# (every agent, every mode). Exact versions/digests are confirmed at the pilot and then frozen.
-# Prices: USD per million tokens, used only by the run's cost meter.
+# (every agent, every mode). Prices: USD per million tokens, used only by the run's cost meter.
+#
+# Option C (D-41, approved 2026-12-02): every model gets the SAME request shape. No temperature, top_p or
+# thinking settings are sent to any model; each runs with its maker's default sampling ("as shipped").
+# Same for all: prompts, tools, max_tokens 2048, max_turns 6, max_retries 5 (transport / 429 / 5xx only).
+# timeout_s only bounds waiting for a slow server; it doesn't change model behavior.
+# record_seed (local only): a random seed per agent session is sent and recorded so a trial can be replayed;
+# it does not change the sampling distribution.
 profiles:
   fake:                      # scripted stand-in, no network, $0 (pipeline dry runs and tests)
     backend: fake
     model: fake-scripted-1
+    max_tokens: 2048
     max_turns: 6
+    max_retries: 5
 
-  local-qwen3-8b:            # Ollama on this laptop; candidate, confirm tag + digest at pilot
+  local-qwen3-8b:            # Ollama on this laptop; tag + digest recorded at the first run
     backend: openai_compat
     model: "qwen3:8b"
     base_url: "http://127.0.0.1:11434/v1"
-    temperature: 0
-    seed: 1234
+    record_seed: true
     max_tokens: 2048
     max_turns: 6
-    timeout_s: 600
+    max_retries: 5
+    timeout_s: 900
 
-  gemini-3-8-flash:          # Gemini API paid tier via the OpenAI-compatible endpoint ($3 cap, D-40).
-    # gemini-2.5-flash (A2ASecBench's model) is closed to new keys (404, checked 2026-12-01); Google names
-    # gemini-3.8-flash as its replacement. The endpoint rejects `seed`, so only temperature is fixed.
+  gemini-3-8-flash:          # paid tier, $5 cap (D-40). gemini-2.5-flash is closed to new keys (checked 2026-12-01)
     backend: openai_compat
     model: "gemini-3.8-flash"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
     api_key_env: GEMINI_API_KEY
-    temperature: 0
     max_tokens: 2048
     max_turns: 6
+    max_retries: 5
     timeout_s: 120
-    max_retries: 5           # rate limits (429) and overload (503) are retried with back-off
     price_in_per_mtok: 0.75  # paid-tier list price until 2026-12-31 (third-party sources; check the billing page)
     price_out_per_mtok: 3.75 # output includes hidden thinking tokens
 
-  claude-sonnet-5-5:         # paid; temperature not settable; thinking not enabled
+  gemini-3-8-flash-free:     # SAME model and settings on the free key: $0 smoke checks only, never study data
+    backend: openai_compat
+    model: "gemini-3.8-flash"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: GEMINI_FREE_API_KEY
+    max_tokens: 2048
+    max_turns: 6
+    max_retries: 5
+    timeout_s: 120
+
+  claude-sonnet-5-5:         # paid, $20 cap
     backend: anthropic
     model: claude-sonnet-5-5
     api_key_env: ANTHROPIC_API_KEY
     max_tokens: 2048
     max_turns: 6
+    max_retries: 5
     timeout_s: 120
     price_in_per_mtok: 2.0
     price_out_per_mtok: 10.0

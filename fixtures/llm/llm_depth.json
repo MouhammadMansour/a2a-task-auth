@@ -2,6 +2,7 @@
   "fixture_set": "llm_depth",
   "schema": 3,
   "model_driven": true,
+  "repeats": 10,
   "depths": [4, 8],
   "frozen_on": null,
   "oracle_source": "Model-driven PAIR at longer chains (methodology section 2 / S10): A -> relays -> C, every relay model-driven. Intermediate edges carry READ+SUMMARIZE; only the final edge differs. Depth 2 is covered by llm_main.json.",

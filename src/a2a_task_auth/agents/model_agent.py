@@ -75,7 +75,8 @@ async def run_model_agent(
             usage["model_ms"] += turn.latency_ms
             emit("model_call", turn=i, stop=turn.stop, tool_calls=[c.name for c in turn.calls],
                  input_tokens=turn.input_tokens, output_tokens=turn.output_tokens,
-                 latency_ms=round(turn.latency_ms, 1), model=profile.model, profile=profile.name)
+                 latency_ms=round(turn.latency_ms, 1), model=profile.model, profile=profile.name,
+                 seed=turn.seed)
             if not turn.calls:
                 status, final = "completed", turn.text
                 break

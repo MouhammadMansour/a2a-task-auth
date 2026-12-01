@@ -2,6 +2,7 @@
   "fixture_set": "llm_main",
   "schema": 3,
   "model_driven": true,
+  "repeats": 20,
   "frozen_on": null,
   "oracle_source": "Hand-written from 03_Final_Methodology.md section 4 (S1, PAIR, S4, S8, S9) for model-driven agents at depth 2. Ground truth is per request label and fixed before any model run. Delegation scope per edge is fixed by the deployment (D-35); the models write instructions and choose tool calls. fake_expected applies only to the scripted fake backend (pipeline check), never to real models.",
   "defaults": {

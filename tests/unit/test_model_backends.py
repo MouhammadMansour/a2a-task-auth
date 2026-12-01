@@ -18,6 +18,14 @@ def test_profiles_load_and_keys_stay_out_of_config():
     assert "sk-" not in text and "AIza" not in text
 
 
+def test_option_c_same_request_shape_for_every_model():
+    """D-41: no sampling settings for any model; the same limits everywhere."""
+    profiles = [m.load_profile(n) for n in ["local-qwen3-8b", "gemini-3-8-flash", "gemini-3-8-flash-free",
+                                            "claude-sonnet-5-5"]]
+    assert all(p.temperature is None and p.seed is None for p in profiles)
+    assert {(p.max_tokens, p.max_turns, p.max_retries) for p in profiles} == {(2048, 6, 5)}
+
+
 def test_openai_compat_tool_loop(monkeypatch):
     sent = []
 

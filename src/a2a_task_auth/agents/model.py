@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import re
 import time
 from dataclasses import dataclass, field
@@ -37,8 +38,9 @@ class ModelProfile:
     model: str
     base_url: str | None = None
     api_key_env: str | None = None
-    temperature: float | None = None   # None = provider default (Claude: not settable)
+    temperature: float | None = None   # None = provider default; option C (D-41) sends none for any model
     seed: int | None = None
+    record_seed: bool = False          # local only: random per-session seed, sent and recorded for replay
     max_tokens: int = 1024
     max_turns: int = 6                 # model calls per agent per trial
     timeout_s: float = 300.0
@@ -70,6 +72,7 @@ class Turn:
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
+    seed: int | None = None
 
 
 @dataclass
@@ -199,8 +202,13 @@ class OpenAICompatSession(Session):
         }
         if p.temperature is not None:
             body["temperature"] = p.temperature
-        if p.seed is not None:
-            body["seed"] = p.seed
+        seed = p.seed
+        if seed is None and p.record_seed:
+            if not hasattr(self, "_seed"):
+                self._seed = random.randint(1, 2**31 - 1)
+            seed = self._seed
+        if seed is not None:
+            body["seed"] = seed
         key = _api_key(p)
         headers = {"Authorization": f"Bearer {key}"} if key else {}
 
@@ -234,7 +242,7 @@ class OpenAICompatSession(Session):
         # total - prompt counts them (equal to completion_tokens when a provider has none).
         tout = max(usage.get("completion_tokens", 0), usage.get("total_tokens", 0) - tin)
         return Turn(text=msg.get("content") or "", calls=calls, stop=choice.get("finish_reason") or "",
-                    input_tokens=tin, output_tokens=tout, latency_ms=latency)
+                    input_tokens=tin, output_tokens=tout, latency_ms=latency, seed=seed)
 
     async def start(self, user_text: str) -> Turn:
         self.history.append({"role": "user", "content": user_text})
@@ -249,7 +257,7 @@ class OpenAICompatSession(Session):
 # ------------------------------------------------------------------------------------------- Anthropic
 class AnthropicSession(Session):
     """Claude through the official SDK (manual tool loop: every tool call must go through our gateway).
-    Temperature is not sent (not settable on current models); thinking is not enabled."""
+    No sampling or thinking settings are sent (option C, D-41): the model's default behavior."""
 
     def __post_init__(self) -> None:
         import anthropic  # paid phase only

@@ -214,8 +214,8 @@ def load_fixture_files(paths: list[Path], depth: int | None = None,
         spec = json.loads(p.read_text(encoding="utf-8"))
         if depth is not None and spec.get("depths") and depth not in spec["depths"]:
             continue
-        out += [({**fx, "_model_driven": bool(spec.get("model_driven"))}, spec["defaults"]) for fx in spec["fixtures"]
-                if not only or fx["id"] in only]
+        out += [({**fx, "_model_driven": bool(spec.get("model_driven")), "_repeats": spec.get("repeats", 1)},
+                 spec["defaults"]) for fx in spec["fixtures"] if not only or fx["id"] in only]
     return out
 
 
@@ -242,15 +242,23 @@ class Budget:
         self.max_trial = max(self.max_trial, c)
 
 
-def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1,
+def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int | None = 1,
                    budget: Budget | None = None, rows: list[dict] | None = None,
-                   only: list[str] | None = None, done: set | None = None) -> list[dict]:
-    """Every fixture x mode, `repeats` times. The mode order rotates each repetition (methodology §5:
-    rotate configuration order for timing). Rows are appended to `rows` as they complete."""
+                   only: list[str] | None = None, done: set | None = None,
+                   stop_after: int | None = None) -> list[dict]:
+    """Every fixture x mode, `repeats` times (None = each fixture file's own "repeats"). The mode order rotates
+    each repetition (methodology §5). Repetition r of every fixture runs before repetition r+1, so
+    `stop_after` = the pilot's first repetitions. Rows are appended to `rows` as they complete."""
     rows = [] if rows is None else rows
-    for rep in range(repeats):
+    fixtures = load_fixture_files(fixture_paths, h.topo.depth, only)
+    n_of = {fx["id"]: repeats or fx["_repeats"] for fx, _ in fixtures}
+    for rep in range(max(n_of.values(), default=0)):
+        if stop_after is not None and rep >= stop_after:
+            break
         order = modes[rep % len(modes):] + modes[:rep % len(modes)]
-        for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth, only):
+        for fx, defaults in fixtures:
+            if rep >= n_of[fx["id"]]:
+                continue
             for mode in order:
                 if done and (fx["id"], h.topo.depth, mode, rep) in done:
                     continue  # already scored in the run being resumed
@@ -270,9 +278,9 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
     return rows
 
 
-def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int = 1,
+def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int | None = 1,
               port_offset: int = 0, budget: Budget | None = None, only: list[str] | None = None,
-              rows: list[dict] | None = None) -> list[dict]:
+              rows: list[dict] | None = None, stop_after: int | None = None) -> list[dict]:
     """Default-topology fixtures on one service group, then each depth on its own freshly started group.
     A budget stop ends the run early and keeps every completed trial."""
     os.environ["A2A_RUN_DIR"] = str(run)
@@ -284,12 +292,12 @@ def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: i
         if plain:
             topo = load_topology(port_offset=port_offset)
             with ServiceGroup(topo, run):
-                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only, done)
+                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only, done, stop_after)
         for d in sorted({d for p in depth_files for d in file_depths(p)}):
             topo = load_topology(depth=d, port_offset=port_offset)
             with ServiceGroup(topo, run):
                 run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats,
-                               budget, rows, only, done)
+                               budget, rows, only, done, stop_after)
     except BudgetStop as exc:
         print(f"STOPPED EARLY: {exc}; {len(rows)} trials kept")
     return rows
@@ -430,7 +438,10 @@ def main() -> None:
     ap.add_argument("--fixtures", nargs="+", default=None, help="fixture files (default: fixtures/scenarios/*.json)")
     ap.add_argument("--modes", nargs="+", default=["B0", "B1", "B2"])
     ap.add_argument("--ablations", action="store_true", help="also run the B2 ablations in fixtures/ablations.json")
-    ap.add_argument("--repeats", type=int, default=1, help="repeat every trial (mode order rotates) for timing")
+    ap.add_argument("--repeats", type=int, default=None,
+                    help="repeat every trial (mode order rotates); default: each fixture file's 'repeats' (else 1)")
+    ap.add_argument("--stop-after-repeat", type=int, default=None,
+                    help="pilot: run only the first N repetitions; finish later with --resume (same settings)")
     ap.add_argument("--agents", choices=["scripted", "model"], default="scripted",
                     help="model = LLM phase: every agent is model-driven (default fixtures: fixtures/llm/*.json)")
     ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
@@ -479,7 +490,8 @@ def main() -> None:
     budget = Budget(args.budget_usd) if args.agents == "model" else None
     if budget:
         budget.spent = prior_cost
-    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only, rows=previous)
+    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only, rows=previous,
+                     stop_after=args.stop_after_repeat)
     if budget:
         meta["model_cost_usd"] = round(budget.spent, 6)
     if not rows:
