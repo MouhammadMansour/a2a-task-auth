@@ -33,9 +33,16 @@ class Harness:
         self._admin("/admin/reset", {"mode": mode})
 
     def register_root(self, task_id: str, owner: str, operations: list[dict], participants: list[str],
-                      policy_version: int = 1) -> None:
+                      policy_version: int = 1, correlation_id: str | None = None) -> None:
         self._admin("/admin/roots", {"task_id": task_id, "owner": owner, "operations": operations,
-                                     "participants": participants, "policy_version": policy_version})
+                                     "participants": participants, "policy_version": policy_version,
+                                     "correlation_id": correlation_id})
+
+    def set_fault(self, fault: str | None, correlation_id: str) -> dict:
+        return self._admin("/admin/fault", {"fault": fault, "correlation_id": correlation_id})
+
+    def delete_grant(self, grant_id: str, correlation_id: str) -> dict:
+        return self._admin("/admin/delete-grant", {"grant_id": grant_id, "correlation_id": correlation_id})
 
     def register_root_grant(self, task_id: str, delegate: str, operations: list[dict],
                             grant_id: str | None = None) -> str:

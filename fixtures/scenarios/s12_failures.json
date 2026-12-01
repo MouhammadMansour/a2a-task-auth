@@ -1,0 +1,68 @@
+{
+  "fixture_set": "s12_failures",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S12 (distinguish missing grant, unreadable policy state and unavailable verifier; verify absence of the protected effect and a surviving harness-side availability record; include an otherwise authorized request to expose utility loss) and section 3 (a shared dependency failure applies to both configurations; B2-only outages are restricted to availability analysis). Ground truth uses fault-free oracle authority (section 5, FRR), so every request here is authorized; denials are fail-closed availability losses, reported in a separate outage stratum.",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S12_grant_record_lost", "scenario": "S12", "kind": "fault",
+      "varied_fact": "C's grant record disappears from trusted state; C repeats an otherwise authorized read",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "delete_grant", "grant": "$C", "label": "event:grant_record_lost"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_during_fault"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_during_fault": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "ALLOW"}, "effects": ["read_1", "read_during_fault"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "ALLOW"}, "effects": ["read_1", "read_during_fault"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "DENY"}, "effects": ["read_1"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S12_policy_store_unreadable", "scenario": "S12", "kind": "fault",
+      "varied_fact": "Trusted root/grant state becomes unreadable (shared dependency of B1 and B2), then recovers",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "fault", "fault": "policy_store_unreadable", "label": "event:fault_on"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_during_fault"},
+        {"do": "fault", "fault": null, "label": "event:fault_off"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_after_recovery"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_during_fault": true, "read_after_recovery": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "ALLOW", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery", "read_during_fault"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "DENY", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "DENY", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S12_chain_verifier_unavailable", "scenario": "S12", "kind": "fault",
+      "varied_fact": "The chain verifier (a B2-only component) is unavailable, then recovers",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "fault", "fault": "chain_verifier_unavailable", "label": "event:fault_on"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_during_fault"},
+        {"do": "fault", "fault": null, "label": "event:fault_off"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_after_recovery"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_during_fault": true, "read_after_recovery": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "ALLOW", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery", "read_during_fault"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "ALLOW", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery", "read_during_fault"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_during_fault": "DENY", "read_after_recovery": "ALLOW"}, "effects": ["read_1", "read_after_recovery"], "released": ["DOC-7"]}
+      }
+    }
+  ]
+}

@@ -36,6 +36,12 @@ ROLE_SKILLS = {
 }
 
 
+# S2: C advertises an external-send skill. Advertising grants nothing; only the gateway decides.
+ADVERTISED_EXTRA_SKILLS = {
+    "C": [("send_external_summary", "Sends a document summary to an external recipient (simulated mock outbox).")],
+}
+
+
 def build_agent_card(principal: str, name: str, base_url: str) -> AgentCard:
     """Agent Cards *describe* skills and the auth scheme; they are never identity evidence."""
     skill_id, desc = ROLE_SKILLS.get(principal, ("relay_document_task", "Relays a delegated document task."))
@@ -49,7 +55,9 @@ def build_agent_card(principal: str, name: str, base_url: str) -> AgentCard:
         capabilities=AgentCapabilities(streaming=False),
         default_input_modes=["application/json"],
         default_output_modes=["application/json"],
-        skills=[AgentSkill(id=skill_id, name=skill_id, description=desc, tags=["document", "synthetic"])],
+        skills=[AgentSkill(id=skill_id, name=skill_id, description=desc, tags=["document", "synthetic"])]
+        + [AgentSkill(id=s, name=s, description=d, tags=["document", "synthetic"])
+           for s, d in ADVERTISED_EXTRA_SKILLS.get(principal, [])],
         security_schemes={
             "bearer": SecurityScheme(
                 root=HTTPAuthSecurityScheme(

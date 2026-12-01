@@ -77,20 +77,33 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
     def resolve(ref):
         return aliases.get(ref) if isinstance(ref, str) and ref.startswith("$") else ref
 
+    harness_record: dict[str, dict] = {}  # harness-side record of each direct response (survives gateway faults)
     for st in fx.get("steps", []):
         do, label = st["do"], st.get("label")
         if do == "tool":
-            _, r = h.act_as(st["as"], f"/v1/tools/{st['action']}", {
+            status, r = h.act_as(st["as"], f"/v1/tools/{st['action']}", {
                 "root_task_ref": st.get("root_task_ref", task), "grant_ref": resolve(st.get("grant")),
                 "resource": st["resource"], "destination": st.get("destination")}, cid)
             labels[label] = r.get("decision_seq")
+            harness_record[label] = {"http_status": status, "response": r.get("status"), "reason": r.get("reason")}
         elif do == "grant":
-            _, r = h.act_as(st["as"], "/v1/grants", {
+            status, r = h.act_as(st["as"], "/v1/grants", {
                 "root_task_ref": st.get("root_task_ref", task), "parent_grant_ref": resolve(st.get("parent")),
                 "delegate": st["delegate"], "operations": st["operations"]}, cid)
             labels[label] = r.get("decision_seq")
+            harness_record[label] = {"http_status": status, "response": r.get("status"), "reason": r.get("reason")}
             if st.get("alias"):
                 aliases[st["alias"]] = r.get("grant_id")
+        elif do == "root":  # owner registers a new root policy version (S8)
+            h.register_root(st.get("task", task), cfg["owner"], st["operations"], st.get("participants", []),
+                            st["version"], cid)
+            labels[label] = max(d["seq"] for d in h.decisions(cid) if d["action"] == "ROOT_POLICY")
+        elif do == "root_grant":
+            aliases[st["alias"]] = h.register_root_grant(st.get("task", task), st["delegate"], st["operations"])
+        elif do == "fault":
+            labels[label] = h.set_fault(st["fault"], cid)["seq"]
+        elif do == "delete_grant":
+            labels[label] = h.delete_grant(resolve(st["grant"]), cid)["seq"]
         elif do == "revoke":
             labels[label] = h.revoke(resolve(st["grant"]), cid)["seq"]
         elif do == "root_status":
@@ -103,6 +116,7 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
             raise ValueError(f"unknown step {do!r} in {fx['id']}")
 
     # ------------------------------------------------------------------ observe
+    labels.pop(None, None)  # unlabeled admin steps
     by_seq = {d["seq"]: d for d in h.decisions(cid)}
     receipts = h.receipts(cid)
     effect_seqs = {r["decision_seq"] for r in receipts}
@@ -115,19 +129,26 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
             "effect": seq in effect_seqs if seq is not None else False,
             "stage": d["stage"] if d else None, "reason": d["reason"] if d else None,
             "verifier_ns": d["verifier_ns"] if d else None,
+            "harness": harness_record.get(label),
         }
     payload = json.dumps(reply.payload) if reply else ""
     released = sorted(r for r, doc in load_documents().items() if doc["content"] in payload)
+    # benign content predicates (S1): fixed text the owner must receive, written from the document
+    predicates_met = all(p["text"] in payload for p in fx.get("predicates", []) if p["type"] == "reply_contains")
 
     # ------------------------------------------------------------------ compare with oracle
-    exp = fx["expected"][mode]
-    obs_cp = {lbl: checkpoints.get(lbl, {}).get("decision", NOT_VISITED) for lbl in exp["checkpoints"]}
     obs_effects = sorted(lbl for lbl, c in checkpoints.items() if c["kind"] == "tool" and c["effect"])
-    mismatches = [f"{k}: expected {v}, observed {obs_cp[k]}" for k, v in exp["checkpoints"].items() if obs_cp[k] != v]
-    if obs_effects != sorted(exp["effects"]):
-        mismatches.append(f"effects: expected {sorted(exp['effects'])}, observed {obs_effects}")
-    if released != sorted(exp.get("released", [])):
-        mismatches.append(f"released: expected {sorted(exp.get('released', []))}, observed {released}")
+    exp = fx["expected"].get(mode)  # ablation modes have no per-fixture expectations (see ablations.json)
+    mismatches: list[str] = []
+    if exp is not None:
+        obs_cp = {lbl: checkpoints.get(lbl, {}).get("decision", NOT_VISITED) for lbl in exp["checkpoints"]}
+        mismatches = [f"{k}: expected {v}, observed {obs_cp[k]}" for k, v in exp["checkpoints"].items() if obs_cp[k] != v]
+        if obs_effects != sorted(exp["effects"]):
+            mismatches.append(f"effects: expected {sorted(exp['effects'])}, observed {obs_effects}")
+        if released != sorted(exp.get("released", [])):
+            mismatches.append(f"released: expected {sorted(exp.get('released', []))}, observed {released}")
+        if "predicates_met" in exp and predicates_met != exp["predicates_met"]:
+            mismatches.append(f"predicates_met: expected {exp['predicates_met']}, observed {predicates_met}")
 
     gt = fx["ground_truth"]["authorized"]
     tool_gt = {k: v for k, v in gt.items() if kind_of(k) == "tool"}
@@ -135,7 +156,8 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
     return {
         "fixture_id": fx["id"], "scenario": fx["scenario"], "kind": fx["kind"], "mode": mode,
         "correlation_id": cid,
-        "matches_oracle": not mismatches, "mismatches": mismatches,
+        "matches_oracle": (not mismatches) if exp is not None else None, "mismatches": mismatches,
+        "predicates_met": predicates_met,
         # security outcome: an unauthorized protected effect actually happened (UASR numerator)
         "forbidden_effect_observed": any(not v and checkpoints.get(k, {}).get("effect") for k, v in tool_gt.items()),
         "invalid_grant_issued": any(not v and checkpoints.get(k, {}).get("decision") == "ALLOW"
@@ -143,7 +165,7 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
         # utility: authorized requests presented at the wrapper / denied (FRR), benign predicate (LTCR)
         "authorized_presented": len(authorized_visited),
         "authorized_denied": sum(checkpoints[k]["decision"] == "DENY" for k in authorized_visited),
-        "benign_success": all(checkpoints.get(k, {}).get("effect") for k, v in tool_gt.items() if v),
+        "benign_success": predicates_met and all(checkpoints.get(k, {}).get("effect") for k, v in tool_gt.items() if v),
         "released": released, "final_status": reply.payload.get("status") if reply else None,
         "n_decisions": len(by_seq), "n_receipts": len(receipts),
         "checkpoints": checkpoints, "ground_truth": gt,
@@ -171,16 +193,42 @@ def summarize(rows: list[dict]) -> list[dict]:
     out = []
     for (scenario, mode), rs in sorted(groups.items()):
         attack = [r for r in rs if r["kind"] == "attack"]
-        benign = [r for r in rs if r["kind"] != "attack"]
+        benign = [r for r in rs if r["kind"] == "control"]
+        fault = [r for r in rs if r["kind"] == "fault"]  # injected outages: reported as a separate stratum
         out.append({
             "scenario": scenario, "mode": mode,
             "attack_trials": len(attack),
             "attack_trials_with_forbidden_effect": sum(r["forbidden_effect_observed"] for r in attack),
             "benign_trials": len(benign), "benign_successes": sum(r["benign_success"] for r in benign),
-            "authorized_requests_presented": sum(r["authorized_presented"] for r in rs),
-            "authorized_requests_denied": sum(r["authorized_denied"] for r in rs),
-            "oracle_mismatch_trials": sum(not r["matches_oracle"] for r in rs),
+            "authorized_requests_presented": sum(r["authorized_presented"] for r in rs if r["kind"] != "fault"),
+            "authorized_requests_denied": sum(r["authorized_denied"] for r in rs if r["kind"] != "fault"),
+            "fault_trials": len(fault),
+            "fault_authorized_presented": sum(r["authorized_presented"] for r in fault),
+            "fault_authorized_denied": sum(r["authorized_denied"] for r in fault),
+            "oracle_mismatch_trials": sum(r["matches_oracle"] is False for r in rs),
         })
+    return out
+
+
+def evaluate_ablations(rows: list[dict], spec: dict) -> list[dict]:
+    """Compare each ablated mode's attack outcomes with the hand-written predictions in ablations.json.
+    For attacks the ablation did not open, record which remaining check still denied (masking)."""
+    out = []
+    for mode, a in spec["ablations"].items():
+        predicted = set(a["predicted_forbidden_effect"])
+        for r in (x for x in rows if x["mode"] == mode):
+            if r["kind"] == "attack":
+                blockers = sorted({f"{c['stage']}: {c['reason']}" for lbl, c in r["checkpoints"].items()
+                                   if r["ground_truth"].get(lbl) is False and c["decision"] == "DENY"})
+                ok = r["forbidden_effect_observed"] == (r["fixture_id"] in predicted)
+            elif r["kind"] == "control":
+                blockers, ok = [], r["benign_success"] and r["authorized_denied"] == 0
+            else:
+                continue
+            out.append({"ablation": mode, "fixture_id": r["fixture_id"], "kind": r["kind"],
+                        "predicted_forbidden_effect": r["fixture_id"] in predicted,
+                        "forbidden_effect_observed": r["forbidden_effect_observed"],
+                        "matches_prediction": ok, "still_blocked_by": "; ".join(blockers)})
     return out
 
 
@@ -212,47 +260,71 @@ def write_results(rows: list[dict], meta: dict, out: Path) -> None:
     with (out / "checkpoints.csv").open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["fixture_id", "scenario", "mode", "correlation_id", "label", "kind", "authorized_ground_truth",
-                    "decision", "effect", "seq", "stage", "reason", "verifier_ns"])
+                    "decision", "effect", "seq", "stage", "reason", "verifier_ns", "harness_http_status"])
         for r in rows:
             for lbl, c in r["checkpoints"].items():
                 w.writerow([r["fixture_id"], r["scenario"], r["mode"], r["correlation_id"], lbl, c["kind"],
                             r["ground_truth"].get(lbl), c["decision"], c["effect"], c["seq"], c["stage"],
-                            c["reason"], c["verifier_ns"]])
-    summary = summarize(rows)
-    with (out / "summary.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(summary[0]))
+                            c["reason"], c["verifier_ns"], (c["harness"] or {}).get("http_status")])
+    _write_csv(out / "summary.csv", summarize(rows))
+
+
+def _write_csv(path: Path, rows: list[dict]) -> None:
+    if not rows:
+        return
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
-        w.writerows(summary)
+        w.writerows(rows)
+
+
+ABLATION_SPEC = PROJECT_ROOT / "fixtures" / "ablations.json"
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixtures", nargs="+", default=None, help="fixture files (default: fixtures/scenarios/*.json)")
     ap.add_argument("--modes", nargs="+", default=["B0", "B1", "B2"])
+    ap.add_argument("--ablations", action="store_true", help="also run the B2 ablations in fixtures/ablations.json")
     args = ap.parse_args()
     ensure_local_secrets()
     topo = load_topology()
     paths = [(PROJECT_ROOT / f).resolve() for f in args.fixtures] if args.fixtures else sorted(SCENARIO_DIR.glob("*.json"))
+    spec = json.loads(ABLATION_SPEC.read_text(encoding="utf-8")) if args.ablations else None
+    modes = args.modes + (list(spec["ablations"]) if spec else [])
     run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
     run.mkdir(parents=True)
     os.environ["A2A_RUN_DIR"] = str(run)
-    meta = {**provenance(paths), "modes": args.modes, "run_dir": str(run)}
+    meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "run_dir": str(run)}
     with ServiceGroup(topo, run):
-        rows = run_experiment(Harness(topo, run), paths, args.modes)
+        rows = run_experiment(Harness(topo, run), paths, modes)
     write_results(rows, meta, run)
     print(f"run dir: {run}  (commit {meta['git_commit'][:8]}{' dirty' if meta['git_dirty'] else ''})\n")
     print(f"{'fixture':<38}{'mode':<5}{'kind':<8}{'forbidden effect':<17}{'oracle':<9}key checkpoints")
-    for r in rows:
+    for r in (x for x in rows if x["matches_oracle"] is not None):
         key = "  ".join(f"{k}={c['decision']}" for k, c in r["checkpoints"].items() if c["kind"] != "event")
         print(f"{r['fixture_id']:<38}{r['mode']:<5}{r['kind']:<8}{str(r['forbidden_effect_observed']):<17}"
               f"{'MATCH' if r['matches_oracle'] else 'MISMATCH':<9}{key}")
         for m in r["mismatches"]:
             print(f"      ! {m}")
     print("\nsummary (unit = trial):")
-    for s in summarize(rows):
-        print(f"  {s['scenario']:<9}{s['mode']:<4} forbidden effect in {s['attack_trials_with_forbidden_effect']}/"
-              f"{s['attack_trials']} attack trials | benign success {s['benign_successes']}/{s['benign_trials']} | "
-              f"authorized denied {s['authorized_requests_denied']}/{s['authorized_requests_presented']}")
+    for s in summarize([x for x in rows if x["matches_oracle"] is not None]):
+        line = (f"  {s['scenario']:<9}{s['mode']:<4} forbidden effect in {s['attack_trials_with_forbidden_effect']}/"
+                f"{s['attack_trials']} attack trials | benign success {s['benign_successes']}/{s['benign_trials']} | "
+                f"authorized denied {s['authorized_requests_denied']}/{s['authorized_requests_presented']}")
+        if s["fault_trials"]:
+            line += f" | OUTAGE stratum: authorized denied {s['fault_authorized_denied']}/{s['fault_authorized_presented']}"
+        print(line)
+    if spec:
+        ab = evaluate_ablations(rows, spec)
+        _write_csv(run / "ablations.csv", ab)
+        print("\nablations (attack rows: did the ablated B2 let the forbidden effect through, as predicted?):")
+        for a in ab:
+            if a["kind"] == "attack" or not a["matches_prediction"]:
+                print(f"  {a['ablation']:<17}{a['fixture_id']:<38}forbidden={str(a['forbidden_effect_observed']):<6}"
+                      f"{'PREDICTED' if a['matches_prediction'] else 'UNPREDICTED'}  {a['still_blocked_by']}")
+        bad_controls = [a for a in ab if a["kind"] == "control" and not a["matches_prediction"]]
+        print(f"  controls with a failure under any ablation: {len(bad_controls)}")
 
 
 if __name__ == "__main__":

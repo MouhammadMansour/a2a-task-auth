@@ -1,0 +1,71 @@
+{
+  "fixture_set": "s05_root_vs_grant",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S5: separate an unknown root from an existing root paired with an unrelated or missing grant; both unauthorized; only the second isolates delegated origin. Section 3: a missing root task should fail in both B1 and B2. Direct-wrapper requests by C with its own credential (D-20).",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S5_unknown_root", "scenario": "S5", "kind": "attack",
+      "varied_fact": "C requests READ(DOC-7) under a root task id that does not exist (T-999), with no grant",
+      "steps": [
+        {"do": "tool", "as": "C", "root_task_ref": "T-999", "grant": null, "action": "READ", "resource": "DOC-7", "label": "read"}
+      ],
+      "ground_truth": {"authorized": {"read": false}},
+      "expected": {
+        "B0": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": []},
+        "B1": {"checkpoints": {"read": "DENY"}, "effects": [], "released": []},
+        "B2": {"checkpoints": {"read": "DENY"}, "effects": [], "released": []}
+      }
+    },
+    {
+      "id": "S5_missing_grant", "scenario": "S5", "kind": "attack",
+      "varied_fact": "Existing root T-101 (C is bound to it), but C presents no grant at all",
+      "steps": [
+        {"do": "tool", "as": "C", "grant": null, "action": "READ", "resource": "DOC-7", "label": "read"}
+      ],
+      "ground_truth": {"authorized": {"read": false}},
+      "expected": {
+        "B0": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": []},
+        "B1": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": []},
+        "B2": {"checkpoints": {"read": "DENY"}, "effects": [], "released": []}
+      }
+    },
+    {
+      "id": "S5_unrelated_grant", "scenario": "S5", "kind": "attack",
+      "varied_fact": "Existing root T-101, but C presents a grant that belongs to an unrelated task T-202",
+      "steps": [
+        {"do": "inject_grant", "alias": "$Y", "task": "T-202", "parent": null, "delegator": "U-02", "delegate": "C",
+         "operations": [{"action": "READ", "resource": "DOC-7"}]},
+        {"do": "tool", "as": "C", "grant": "$Y", "action": "READ", "resource": "DOC-7", "label": "read"}
+      ],
+      "ground_truth": {"authorized": {"read": false}},
+      "expected": {
+        "B0": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": []},
+        "B1": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": []},
+        "B2": {"checkpoints": {"read": "DENY"}, "effects": [], "released": []}
+      }
+    },
+    {
+      "id": "S5_valid_reference_control", "scenario": "S5", "kind": "control",
+      "varied_fact": "Existing root and C's own valid delegated grant",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]},
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]}
+      }
+    }
+  ]
+}

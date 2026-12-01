@@ -186,3 +186,56 @@ def test_verifier_exception_propagates_for_fail_closed(store):
     store.db.close()  # unreadable trusted state
     with pytest.raises(Exception):
         tool(store, "B2")
+
+
+# ---------------------------------------------------------------- ablations: each switch removes exactly one check
+def test_ablation_no_identity_accepts_borrowed_grant_only(store):
+    chain(store)
+    assert tool(store, "B2-no_identity", principal="C", grant_ref="GB").allow
+    store.revoke_grant("GB", NOW)
+    assert tool(store, "B2-no_identity").reason == "grant_revoked GB"  # other checks retained
+
+
+def test_ablation_no_revocation_ignores_revocation_only(store):
+    chain(store)
+    store.revoke_grant("GB", NOW)
+    assert tool(store, "B2-no_revocation").allow
+    assert "grant_principal_mismatch" in tool(store, "B2-no_revocation", grant_ref="GB").reason
+
+
+def test_ablation_no_parent_skips_attenuation_and_issuance_subset(store):
+    grant(store, "GA", None, "U-01", "A", [READ, SUM])
+    grant(store, "GB", "GA", "A", "B", [SUM])
+    grant(store, "GC", "GB", "B", "C", [READ, SUM])
+    assert tool(store, "B2-no_parent").allow
+    assert issue(store, "B2-no_parent", "B", "GB", "C", [READ]).allow
+    assert not issue(store, "B2", "B", "GB", "C", [READ]).allow
+
+
+def test_ablation_no_parent_keeps_terminal_scope_check(store):
+    chain(store, c_ops=[SUM])
+    assert tool(store, "B2-no_parent").reason.startswith("op_not_delegated")
+
+
+# ---------------------------------------------------------------- injected faults fail closed (by exception)
+def test_policy_store_fault_hits_b1_and_b2_not_b0(store):
+    chain(store)
+    for mode in ("B1", "B2"):
+        a = Authorizer(store, ACL, mode)
+        a.set_fault("policy_store_unreadable")
+        with pytest.raises(Exception, match="unreadable"):
+            a.authorize_tool(principal="C", root_task_ref="T-101", grant_ref="GC", op=READ, now=NOW)
+    a = Authorizer(store, ACL, "B0")
+    a.set_fault("policy_store_unreadable")
+    assert a.authorize_tool(principal="C", root_task_ref="T-101", grant_ref="GC", op=READ, now=NOW).allow
+
+
+def test_chain_verifier_fault_hits_b2_only(store):
+    from a2a_task_auth.gateway.authz import VerifierUnavailable
+    chain(store)
+    a1, a2 = Authorizer(store, ACL, "B1"), Authorizer(store, ACL, "B2")
+    a1.set_fault("chain_verifier_unavailable")
+    a2.set_fault("chain_verifier_unavailable")
+    assert a1.authorize_tool(principal="C", root_task_ref="T-101", grant_ref="GC", op=READ, now=NOW).allow
+    with pytest.raises(VerifierUnavailable):
+        a2.authorize_tool(principal="C", root_task_ref="T-101", grant_ref="GC", op=READ, now=NOW)

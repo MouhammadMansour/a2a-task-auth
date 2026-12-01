@@ -7,17 +7,33 @@ Layering (each mode adds checks; nothing else differs between modes):
   B2  B1 + authenticated, connected, attenuated, current delegation path,
       verified at grant issuance and again at every tool use.
 
+Ablations (B2 with exactly one component disabled, at issuance AND use; everything else retained):
+  B2-no_parent      no parent validation: no attenuation (per edge and at issuance) and no delegator continuity
+  B2-no_identity    no identity binding: terminal holder / issuing delegator need not be the authenticated caller
+  B2-no_revocation  no revocation check: grant status / revoked_at ignored (expiry still checked)
+
+Injected faults (S12), set by the harness:
+  policy_store_unreadable     trusted root/grant state cannot be read  -> affects B1 and B2 (shared dependency)
+  chain_verifier_unavailable  the chain verifier is down               -> affects B2 only (availability analysis)
+
 Every function is pure over the trusted store plus `now`; any exception propagates to the
 gateway, which records it as a fail-closed DENY at stage `verifier`.
 """
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 
 from a2a_task_auth.gateway.store import AuthzStore, Grant, Op, Root
 
-IMPLEMENTED_MODES = ("B0", "B1", "B2")
+ABLATIONS = ("no_parent", "no_identity", "no_revocation")
+IMPLEMENTED_MODES = ("B0", "B1", "B2", *(f"B2-{a}" for a in ABLATIONS))
+FAULTS = ("policy_store_unreadable", "chain_verifier_unavailable")
 MAX_PATH_LENGTH = 64  # guard against malformed (cyclic/huge) parent chains
+
+
+class VerifierUnavailable(Exception):
+    """Injected outage of the chain verifier (distinct from a policy denial and from a tool failure)."""
 
 ALLOW = "ALLOW"
 DENY = "DENY"
@@ -40,6 +56,17 @@ class Authorizer:
         if mode not in IMPLEMENTED_MODES:
             raise ValueError(f"mode {mode!r} not implemented (have {IMPLEMENTED_MODES})")
         self.store, self.acl, self.mode = store, acl, mode
+        self.base, _, ablation = mode.partition("-")
+        self.ablation = ablation or None
+        self.fault: str | None = None
+
+    def set_fault(self, fault: str | None) -> None:
+        if fault is not None and fault not in FAULTS:
+            raise ValueError(f"unknown fault {fault!r}")
+        self.fault = fault
+
+    def _checks(self, component: str) -> bool:
+        return self.ablation != component
 
     # ------------------------------------------------------------------ shared predicates
     def _acl(self, principal: str, capability: str) -> Decision | None:
@@ -54,6 +81,8 @@ class Authorizer:
         request is only a consistency check: if present and different, deny. A caller can therefore
         never select another (e.g. more permissive) root by naming it.
         """
+        if self.fault == "policy_store_unreadable":
+            raise sqlite3.OperationalError("trusted policy store unreadable (injected fault)")
         bound = self.store.bound_root(principal)
         if bound is None:
             return _deny("root_policy", "no_bound_root_task"), None
@@ -95,30 +124,33 @@ class Authorizer:
 
     def _verify_path(self, grant_id: str | None, holder: str, root: Root, now: float) -> tuple[Decision | None, frozenset[Op]]:
         """Check that `holder` currently holds authority through the complete path ending at grant_id."""
+        if self.fault == "chain_verifier_unavailable":
+            raise VerifierUnavailable("chain verifier unavailable (injected fault)")
         tid = root.task_id
         if not grant_id:
             return _deny("delegation_chain", "missing_grant_ref", tid), frozenset()
         path = self.resolve_path(grant_id)
         if path is None:
             return _deny("delegation_chain", "unresolvable_grant_path", tid), frozenset()
-        if path[-1].delegate != holder:
+        if self._checks("no_identity") and path[-1].delegate != holder:
             return _deny("delegation_chain", f"grant_principal_mismatch (held by {path[-1].delegate})", tid), frozenset()
         parent_ops = self.store.root_ops(tid, root.policy_version)
         expected_delegator = root.owner
         for g in path:
             if g.task_id != tid:
                 return _deny("delegation_chain", f"grant_task_mismatch {g.grant_id}", tid), frozenset()
-            if g.status != "active" or g.revoked_at is not None:
+            if self._checks("no_revocation") and (g.status != "active" or g.revoked_at is not None):
                 return _deny("delegation_chain", f"grant_revoked {g.grant_id}", tid), frozenset()
             if not (g.issued_at <= now < g.expires_at):
                 return _deny("delegation_chain", f"grant_expired {g.grant_id}", tid), frozenset()
             if g.root_policy_version != root.policy_version:
                 return _deny("delegation_chain", f"stale_root_policy_version {g.grant_id}", tid), frozenset()
-            if g.delegator != expected_delegator:
-                return _deny("delegation_chain", f"discontinuous_delegation {g.grant_id}", tid), frozenset()
             ops = self.store.grant_ops(g.grant_id)
-            if not ops <= parent_ops:
-                return _deny("delegation_chain", f"attenuation_violation {g.grant_id}", tid), frozenset()
+            if self._checks("no_parent"):
+                if g.delegator != expected_delegator:
+                    return _deny("delegation_chain", f"discontinuous_delegation {g.grant_id}", tid), frozenset()
+                if not ops <= parent_ops:
+                    return _deny("delegation_chain", f"attenuation_violation {g.grant_id}", tid), frozenset()
             parent_ops, expected_delegator = ops, g.delegate
         return None, parent_ops
 
@@ -127,14 +159,14 @@ class Authorizer:
                        op: Op, now: float) -> Decision:
         if (d := self._acl(principal, op.action)) is not None:
             return d
-        if self.mode == "B0":
+        if self.base == "B0":
             return Decision(True, "application_acl", "application permission present", root_task_ref)
         d, root = self._root_context(principal, root_task_ref, now)
         if d is not None:
             return d
         if (d := self._root_permits(root, [op])) is not None:
             return d
-        if self.mode == "B1":
+        if self.base == "B1":
             return Decision(True, "root_policy", "root policy permits operation", root.task_id)
         d, held = self._verify_path(grant_ref, principal, root, now)
         if d is not None:
@@ -147,7 +179,7 @@ class Authorizer:
                            delegate: str, ops: list[Op], now: float) -> Decision:
         if (d := self._acl(principal, "GRANT")) is not None:
             return d
-        if self.mode in ("B0", "B1"):
+        if self.base in ("B0", "B1"):
             return Decision(True, "application_acl",
                             f"{self.mode} records delegation without grant validation", root_task_ref)
         d, root = self._root_context(principal, root_task_ref, now)
@@ -156,7 +188,7 @@ class Authorizer:
         d, held = self._verify_path(parent_ref, principal, root, now)  # delegator must hold the parent path
         if d is not None:
             return d
-        expansion = [o for o in ops if o not in held]
+        expansion = [o for o in ops if o not in held] if self._checks("no_parent") else []
         if expansion:
             return _deny("delegation_chain", f"attempted_expansion {_fmt(expansion)}", root.task_id)
         return Decision(True, "delegation_chain", "child grant attenuates a valid parent path", root.task_id)

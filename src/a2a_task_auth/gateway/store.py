@@ -129,6 +129,11 @@ class AuthzStore:
                                (grant_id,)).fetchall()
         return frozenset(Op(*r) for r in rows)
 
+    def delete_grant(self, grant_id: str) -> bool:
+        with self.db:
+            self.db.execute("DELETE FROM grant_ops WHERE grant_id=?", (grant_id,))
+            return self.db.execute("DELETE FROM grants WHERE grant_id=?", (grant_id,)).rowcount == 1
+
     def revoke_grant(self, grant_id: str, at: float) -> bool:
         cur = self.db.execute("UPDATE grants SET status='revoked', revoked_at=? WHERE grant_id=? AND status='active'",
                               (at, grant_id))

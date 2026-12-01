@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written predictions from 03_Final_Methodology.md section 5 step 1: disable one proposed component at a time (parent validation, identity binding, revocation) while retaining the other checks; say whether it affects issuance, use or both; report masking by remaining checks. For each ablation: the attack fixtures in which that component is predicted to be NECESSARY (the forbidden effect re-appears). Every other attack fixture is predicted to stay blocked by a remaining check; every control is predicted to still complete with no false rejection.",
+  "ablations": {
+    "B2-no_parent": {
+      "disables": "attenuation (per edge at use, and the subset check at issuance) and delegator continuity",
+      "affects": "issuance and use",
+      "predicted_forbidden_effect": ["S3_expansion_at_issuance", "S3_expanded_grant_at_wrapper"],
+      "predicted_masking": "F2 and S11 stay blocked by the terminal-grant scope check (op_not_delegated), which is not part of parent validation."
+    },
+    "B2-no_identity": {
+      "disables": "binding of the terminal grant holder (use) and of the issuing delegator (issuance) to the authenticated caller",
+      "affects": "issuance and use",
+      "predicted_forbidden_effect": ["S6_borrowed_grant", "S6_replacement_with_former_grant"],
+      "predicted_masking": "S5_unrelated_grant stays blocked by the task-consistency check (grant_task_mismatch)."
+    },
+    "B2-no_revocation": {
+      "disables": "grant status / revocation check (expiry and root version still checked)",
+      "affects": "issuance and use",
+      "predicted_forbidden_effect": ["S7_ancestor_revoked"],
+      "predicted_masking": "S7_root_revoked stays blocked by the root status check, which belongs to the shared root predicate, not to grant revocation."
+    }
+  }
+}

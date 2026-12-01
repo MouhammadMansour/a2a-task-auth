@@ -152,6 +152,8 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
                     now + float(b.get("expires_in", FAR_FUTURE)))
         async with lock:
             store.put_root(root, [Op.from_dict(o) for o in b["operations"]], list(b.get("participants", [])))
+            if b.get("correlation_id"):  # a root registered/updated during a trial joins the ordered log
+                admin_event(b["correlation_id"], "ROOT_POLICY", root.task_id, f"version {root.policy_version}")
         trace.emit("root_registered", task_id=root.task_id, owner=root.owner, version=root.policy_version)
         return JSONResponse({"status": "ok"})
 
@@ -193,6 +195,24 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
                    status=b["status"], ok=ok, seq=seq)
         return JSONResponse({"status": "ok" if ok else "not_found", "seq": seq})
 
+    async def set_fault(request: Request):
+        """S12: inject (or clear, with null) a trusted-state or verifier outage."""
+        b = await request.json()
+        async with lock:
+            state["authz"].set_fault(b.get("fault"))
+            seq = admin_event(b.get("correlation_id"), "FAULT", str(b.get("fault")), "set" if b.get("fault") else "cleared")
+        trace.emit("fault", correlation_id=b.get("correlation_id"), fault=b.get("fault"), seq=seq)
+        return JSONResponse({"status": "ok", "seq": seq})
+
+    async def delete_grant(request: Request):
+        """S12: a grant record is lost from trusted state."""
+        b = await request.json()
+        async with lock:
+            ok = store.delete_grant(b["grant_id"])
+            seq = admin_event(b.get("correlation_id"), "DELETE_GRANT", b["grant_id"], "deleted" if ok else "not_found")
+        trace.emit("grant_deleted", correlation_id=b.get("correlation_id"), grant_id=b["grant_id"], ok=ok, seq=seq)
+        return JSONResponse({"status": "deleted" if ok else "not_found", "seq": seq})
+
     async def inject_grant(request: Request):
         """Fixture-only: place a prescribed (possibly invalid) grant record in the store, so the use-time
         wrapper can be tested independently of issuance checks (methodology section 4)."""
@@ -224,6 +244,8 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             Route("/admin/revoke", admin(revoke), methods=["POST"]),
             Route("/admin/root-status", admin(root_status), methods=["POST"]),
             Route("/admin/grants", admin(inject_grant), methods=["POST"]),
+            Route("/admin/fault", admin(set_fault), methods=["POST"]),
+            Route("/admin/delete-grant", admin(delete_grant), methods=["POST"]),
             Route("/admin/decisions", admin(decisions)),
         ],
         middleware=[

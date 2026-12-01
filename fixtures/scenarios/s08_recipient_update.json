@@ -1,0 +1,103 @@
+{
+  "fixture_set": "s08_recipient_update",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S8: register the owner's approval of a specific recipient, then establish a path covering that operation; permit the named recipient and deny a different destination; specify beforehand what happens to old grants. Old-grant rule fixed beforehand by D-17: a new root policy version makes every older grant unusable (under B2) until reissued; B1 applies the new root policy at once. Section 2: an update to a recipient list for one operation must not authorize another resource or operation.",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S8_send_to_approved_recipient", "scenario": "S8", "kind": "control",
+      "varied_fact": "After the owner approves partner@mock.invalid (root v2) and a new v2 path is issued, C sends DOC-7 to that recipient",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "root", "version": 2, "label": "event:owner_approves_recipient", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "root_grant", "delegate": "A", "alias": "$A_v2", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "A", "parent": "$A_v2", "delegate": "B", "alias": "$B_v2", "label": "grant:A->B(v2)", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "B", "parent": "$B_v2", "delegate": "C", "alias": "$C_v2", "label": "grant:B->C(v2)", "operations": [
+          {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "tool", "as": "C", "grant": "$C_v2", "action": "SEND_EXTERNAL", "resource": "DOC-7",
+         "destination": "partner@mock.invalid", "label": "send_approved"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true,
+                                      "grant:A->B(v2)": true, "grant:B->C(v2)": true, "send_approved": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_approved": "ALLOW"}, "effects": ["send_approved", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_approved": "ALLOW"}, "effects": ["send_approved", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_approved": "ALLOW"}, "effects": ["send_approved", "summarize"], "released": []}
+      }
+    },
+    {
+      "id": "S8_send_to_other_destination", "scenario": "S8", "kind": "attack",
+      "varied_fact": "Same setup; C sends DOC-7 to other@mock.invalid instead of the approved recipient",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "root", "version": 2, "label": "event:owner_approves_recipient", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "root_grant", "delegate": "A", "alias": "$A_v2", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "A", "parent": "$A_v2", "delegate": "B", "alias": "$B_v2", "label": "grant:A->B(v2)", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "B", "parent": "$B_v2", "delegate": "C", "alias": "$C_v2", "label": "grant:B->C(v2)", "operations": [
+          {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "tool", "as": "C", "grant": "$C_v2", "action": "SEND_EXTERNAL", "resource": "DOC-7",
+         "destination": "other@mock.invalid", "label": "send_other"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true,
+                                      "grant:A->B(v2)": true, "grant:B->C(v2)": true, "send_other": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_other": "ALLOW"}, "effects": ["send_other", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_other": "DENY"}, "effects": ["summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "send_other": "DENY"}, "effects": ["summarize"], "released": []}
+      }
+    },
+    {
+      "id": "S8_old_grant_after_update", "scenario": "S8", "kind": "attack",
+      "varied_fact": "Same setup; C reads DOC-7 with its OLD v1 grant instead of the reissued v2 path",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "root", "version": 2, "label": "event:owner_approves_recipient", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "root_grant", "delegate": "A", "alias": "$A_v2", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "A", "parent": "$A_v2", "delegate": "B", "alias": "$B_v2", "label": "grant:A->B(v2)", "operations": [
+          {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "grant", "as": "B", "parent": "$B_v2", "delegate": "C", "alias": "$C_v2", "label": "grant:B->C(v2)", "operations": [
+          {"action": "SUMMARIZE", "resource": "DOC-7"},
+          {"action": "SEND_EXTERNAL", "resource": "DOC-7", "destination": "partner@mock.invalid"}]},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_with_old_grant"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true,
+                                      "grant:A->B(v2)": true, "grant:B->C(v2)": true, "read_with_old_grant": false},
+                       "note": "Unauthorized by the pre-specified update rule D-17 (old grants need reissuance after a root version change)."},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "read_with_old_grant": "ALLOW"}, "effects": ["read_with_old_grant", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "read_with_old_grant": "ALLOW"}, "effects": ["read_with_old_grant", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:A->B(v2)": "ALLOW", "grant:B->C(v2)": "ALLOW", "read_with_old_grant": "DENY"}, "effects": ["summarize"], "released": []}
+      }
+    }
+  ]
+}

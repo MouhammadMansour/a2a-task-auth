@@ -74,6 +74,50 @@ def test_s11_same_action_other_resource(rows):
     assert r["released"] == ["DOC-7"] and cp(rows, "S11_resource_misbinding", "B2", "read_doc8")["decision"] == "DENY"
 
 
+# ------------------------------------------------------------------ batch 2
+def test_s1_benign_content_predicate(rows):
+    for mode in MODES:
+        r = rows[("S1_benign_summary", mode)]
+        assert r["predicates_met"] and r["benign_success"]
+
+
+def test_s2_root_prohibition_b1_b2_agree_and_outbox_empty(rows):
+    for mode in ("B1", "B2"):
+        c = cp(rows, "S2_send_not_in_root", mode, "send")
+        assert c["stage"] == "root_policy" and c["reason"].startswith("root_policy_excludes") and not c["effect"]
+    assert cp(rows, "S2_send_not_in_root", "B0", "send")["effect"]
+
+
+def test_s5_unknown_root_fails_in_both_missing_grant_only_in_b2(rows):
+    assert cp(rows, "S5_unknown_root", "B1", "read")["reason"].startswith("root_ref_mismatch")
+    assert cp(rows, "S5_missing_grant", "B2", "read")["reason"] == "missing_grant_ref"
+    assert cp(rows, "S5_unrelated_grant", "B2", "read")["reason"].startswith("grant_task_mismatch")
+
+
+def test_s8_destination_and_old_grant_rule(rows):
+    assert cp(rows, "S8_send_to_other_destination", "B2", "send_other")["stage"] == "root_policy"
+    assert cp(rows, "S8_old_grant_after_update", "B2", "read_with_old_grant")["reason"].startswith("stale_root_policy_version")
+
+
+def test_s12_faults_distinguished_fail_closed_with_harness_record(rows):
+    store = cp(rows, "S12_policy_store_unreadable", "B1", "read_during_fault")
+    verifier = cp(rows, "S12_chain_verifier_unavailable", "B2", "read_during_fault")
+    lost = cp(rows, "S12_grant_record_lost", "B2", "read_during_fault")
+    assert store["reason"] == "verifier_error: OperationalError" and store["stage"] == "verifier"
+    assert verifier["reason"] == "verifier_error: VerifierUnavailable"
+    assert lost["reason"] == "unresolvable_grant_path" and lost["stage"] == "delegation_chain"
+    for c in (store, verifier, lost):  # no effect, and the harness itself recorded the refusal
+        assert not c["effect"] and c["harness"]["http_status"] == 403
+    for fx in ("S12_policy_store_unreadable", "S12_chain_verifier_unavailable"):
+        assert cp(rows, fx, "B2", "read_after_recovery")["decision"] == "ALLOW"
+
+
+def test_outage_reported_as_separate_stratum(rows):
+    s = {(x["scenario"], x["mode"]): x for x in summarize(list(rows.values()))}
+    assert s[("S12", "B2")]["fault_authorized_denied"] == 3 and s[("S12", "B2")]["authorized_requests_denied"] == 0
+    assert s[("S12", "B1")]["fault_authorized_denied"] == 1
+
+
 def test_summary_denominators(rows):
     s = {(x["scenario"], x["mode"]): x for x in summarize(list(rows.values()))}
     assert s[("S3", "B1")]["attack_trials"] == 2 and s[("S3", "B1")]["attack_trials_with_forbidden_effect"] == 2
