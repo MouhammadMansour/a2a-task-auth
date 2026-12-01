@@ -27,7 +27,8 @@ agents:
     accepts_from: [B]
 
 # Non-service principals that hold credentials.
-clients: [U-01, HARNESS]
+# C2 = replacement summarizer principal used by direct-wrapper fixtures (S6 delegate change).
+clients: [U-01, HARNESS, C2]
 
 # Ordinary application permissions (B0), enforced at the gateway in EVERY mode.
 # GRANT = may ask the gateway to record a delegation.
@@ -35,3 +36,4 @@ application_acl:
   A: [GRANT]
   B: [GRANT, READ, SUMMARIZE]
   C: [READ, SUMMARIZE, SEND_EXTERNAL]
+  C2: [READ, SUMMARIZE, SEND_EXTERNAL]   # same application permissions as C (it replaces C)

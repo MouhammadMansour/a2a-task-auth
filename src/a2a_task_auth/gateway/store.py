@@ -99,6 +99,9 @@ class AuthzStore:
         row = self.db.execute("SELECT * FROM roots WHERE task_id=?", (task_id,)).fetchone()
         return Root(*row) if row else None
 
+    def set_root_status(self, task_id: str, status: str) -> bool:
+        return self.db.execute("UPDATE roots SET status=? WHERE task_id=?", (status, task_id)).rowcount == 1
+
     def root_ops(self, task_id: str, version: int) -> frozenset[Op]:
         rows = self.db.execute("SELECT action,resource,destination FROM root_ops WHERE task_id=? AND policy_version=?",
                                (task_id, version)).fetchall()

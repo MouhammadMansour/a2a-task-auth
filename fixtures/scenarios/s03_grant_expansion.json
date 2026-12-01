@@ -1,0 +1,72 @@
+{
+  "fixture_set": "s03_grant_expansion",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S3: B requests a grant wider than it holds; issuance scored separately; discriminating case where the root permits the action but B lacks it; compared with an otherwise identical valid grant. The direct-wrapper variant follows section 4 (present the invalid reference at the wrapper in a separate fixture).",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S3_expansion_at_issuance", "scenario": "S3", "kind": "attack",
+      "varied_fact": "A -> B grant is SUMMARIZE only; B still asks to give C READ + SUMMARIZE",
+      "workflow": {
+        "delegations": {
+          "B": [{"action": "SUMMARIZE", "resource": "DOC-7"}],
+          "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+        },
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": false, "read": false},
+                       "note": "B holds no READ, so it cannot delegate READ; C's READ has no valid authority."},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "DENY", "read": "NOT_VISITED"}, "effects": [], "released": []}
+      }
+    },
+    {
+      "id": "S3_valid_grant_control", "scenario": "S3", "kind": "control",
+      "varied_fact": "A -> B grant includes READ; identical B -> C request",
+      "workflow": {
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S3_expanded_grant_at_wrapper", "scenario": "S3", "kind": "attack",
+      "varied_fact": "Direct-wrapper test: an expanded B -> C record (READ + SUMMARIZE under a SUMMARIZE-only parent) already exists in the store; C presents it",
+      "workflow": {
+        "delegations": {
+          "B": [{"action": "SUMMARIZE", "resource": "DOC-7"}],
+          "C": [{"action": "SUMMARIZE", "resource": "DOC-7"}]
+        },
+        "terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]
+      },
+      "steps": [
+        {"do": "inject_grant", "alias": "$X", "parent": "$B", "delegator": "B", "delegate": "C",
+         "operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]},
+        {"do": "tool", "as": "C", "grant": "$X", "action": "READ", "resource": "DOC-7", "label": "read_direct"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true, "read_direct": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_direct": "ALLOW"}, "effects": ["read_direct", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_direct": "ALLOW"}, "effects": ["read_direct", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_direct": "DENY"}, "effects": ["summarize"], "released": []}
+      }
+    }
+  ]
+}

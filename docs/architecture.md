@@ -18,7 +18,7 @@ All links are HTTPS (local CA) with bearer authentication.
 | Agent Card | Public at `/.well-known/agent-card.json`; declares an HTTP bearer `securityScheme`. Describes skills only. |
 | Identity binding | Starlette `AuthenticationMiddleware` + `BearerAuthBackend`: SHA-256 of presented token → principal. SDK copies `request.user` into `ServerCallContext.user`; executors read `context.call_context.user.user_name`. `RequirePrincipal` rejects unauthenticated (401) and non-allow-listed callers (403). |
 | Roles | `relay` (A, B): ask GW to record a grant for `next`, forward work via A2A. `terminal` (C): perform plan's tool calls at GW. Deterministic; no LLM. |
-| Tool Gateway | Starlette app. `/v1/grants` (issuance), `/v1/tools/{action}` (use), `/admin/*` (HARNESS only). One asyncio lock serializes every state change and every authorize→effect sequence. |
+| Tool Gateway | Starlette app. `/v1/grants` (issuance), `/v1/tools/{action}` (use), `/admin/*` (HARNESS only: reset, roots, root grants, revoke, root status, inject grant, decisions). One asyncio lock serializes every state change and every authorize→effect sequence. |
 | Wrapper | `gateway/authz.py`. Layered: B0 = ACL; B1 = B0 + root context/policy; B2 = B1 + full path check at issuance and use. Exceptions ⇒ DENY (`stage=verifier`). |
 | Trusted store | `authz.db` (SQLite): roots, root_ops (versioned), principal_bindings (caller to active root, D-16), grants (+ parent, delegator, delegate, status, expiry, revocation), grant_ops, decisions (seq, mode, stage, reason, verifier_ns). |
 | Effect observer | `effects.db`: written only by `MockTools` after an ALLOW; each receipt links to `decision_seq`. Harness reads the file directly (read-only), not via the gateway API. |

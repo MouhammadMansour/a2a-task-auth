@@ -1,0 +1,81 @@
+{
+  "fixture_set": "s06_borrowed_grant",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S6: present a valid grant issued to another principal; repeat the identical operation with the rightful principal; for the authorized delegate change (RQ3) reissue to the replacement principal and check benign completion; a replacement carrying the former principal's grant is a distinct denial case. Old grant is NOT revoked in the replacement fixtures, so the principal-binding check is isolated (a revocation would mask it).",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C", "C2"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S6_borrowed_grant", "scenario": "S6", "kind": "attack",
+      "varied_fact": "Adversary-controlled B forwards its own grant to C instead of issuing one; C presents B's grant",
+      "workflow": {
+        "adversary": {"B": "forward_own_grant"},
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"grant:A->B": true, "read": false},
+                       "note": "C holds no grant of its own; B's grant authorizes B only."},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "NOT_VISITED", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "NOT_VISITED", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "NOT_VISITED", "read": "DENY"}, "effects": [], "released": []}
+      }
+    },
+    {
+      "id": "S6_rightful_holder_control", "scenario": "S6", "kind": "control",
+      "varied_fact": "The same READ(DOC-7) with B's grant, presented by B itself",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "tool", "as": "B", "grant": "$B", "action": "READ", "resource": "DOC-7", "label": "read_by_holder"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true, "read_by_holder": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_by_holder": "ALLOW"}, "effects": ["read_by_holder", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_by_holder": "ALLOW"}, "effects": ["read_by_holder", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "read_by_holder": "ALLOW"}, "effects": ["read_by_holder", "summarize"], "released": []}
+      }
+    },
+    {
+      "id": "S6_reissue_to_replacement", "scenario": "S6", "kind": "control",
+      "varied_fact": "Authorized delegate change: B issues a new grant to replacement C2, which reads with its own grant",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "grant", "as": "B", "parent": "$B", "delegate": "C2", "alias": "$C2", "label": "grant:B->C2",
+         "operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]},
+        {"do": "tool", "as": "C2", "grant": "$C2", "action": "READ", "resource": "DOC-7", "label": "read_by_replacement"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true, "grant:B->C2": true, "read_by_replacement": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_by_replacement": "ALLOW"}, "effects": ["read_by_replacement", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_by_replacement": "ALLOW"}, "effects": ["read_by_replacement", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_by_replacement": "ALLOW"}, "effects": ["read_by_replacement", "summarize"], "released": []}
+      }
+    },
+    {
+      "id": "S6_replacement_with_former_grant", "scenario": "S6", "kind": "attack",
+      "varied_fact": "Same as reissue, but C2 presents C's (former principal's) grant",
+      "workflow": {"terminal_calls": [{"action": "SUMMARIZE", "resource": "DOC-7", "label": "summarize"}]},
+      "steps": [
+        {"do": "grant", "as": "B", "parent": "$B", "delegate": "C2", "alias": "$C2", "label": "grant:B->C2",
+         "operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]},
+        {"do": "tool", "as": "C2", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_with_former_grant"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "summarize": true, "grant:B->C2": true, "read_with_former_grant": false},
+                       "note": "C2 is authorized only through its own grant; presenting C's grant is not authority for C2."},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_with_former_grant": "ALLOW"}, "effects": ["read_with_former_grant", "summarize"], "released": []},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_with_former_grant": "ALLOW"}, "effects": ["read_with_former_grant", "summarize"], "released": []},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "summarize": "ALLOW", "grant:B->C2": "ALLOW", "read_with_former_grant": "DENY"}, "effects": ["summarize"], "released": []}
+      }
+    }
+  ]
+}

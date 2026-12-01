@@ -169,12 +169,45 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
         trace.emit("root_grant_registered", grant_id=gid, task_id=root.task_id, delegate=b["delegate"])
         return JSONResponse({"status": "ok", "grant_id": gid})
 
+    def admin_event(cid, action: str, target: str, reason: str) -> int:
+        """Trusted state change, logged in the same ordered sequence as decisions (for S7-style ordering)."""
+        return store.record_decision(ts=time.time(), correlation_id=cid, mode=state["authz"].mode, stage="admin",
+                                     principal=HARNESS, action=action, resource=target, decision="EVENT",
+                                     reason=reason)
+
     async def revoke(request: Request):
         b = await request.json()
         async with lock:
             ok = store.revoke_grant(b["grant_id"], time.time())
-        trace.emit("grant_revoked", grant_id=b["grant_id"], ok=ok)
-        return JSONResponse({"status": "revoked" if ok else "not_found"})
+            seq = admin_event(b.get("correlation_id"), "REVOKE", b["grant_id"], "revoked" if ok else "not_found")
+        trace.emit("grant_revoked", correlation_id=b.get("correlation_id"), grant_id=b["grant_id"], ok=ok, seq=seq)
+        return JSONResponse({"status": "revoked" if ok else "not_found", "seq": seq})
+
+    async def root_status(request: Request):
+        """Owner changes the root task status (e.g. revokes the whole task)."""
+        b = await request.json()
+        async with lock:
+            ok = store.set_root_status(b["task_id"], b["status"])
+            seq = admin_event(b.get("correlation_id"), "ROOT_STATUS", b["task_id"], b["status"])
+        trace.emit("root_status_changed", correlation_id=b.get("correlation_id"), task_id=b["task_id"],
+                   status=b["status"], ok=ok, seq=seq)
+        return JSONResponse({"status": "ok" if ok else "not_found", "seq": seq})
+
+    async def inject_grant(request: Request):
+        """Fixture-only: place a prescribed (possibly invalid) grant record in the store, so the use-time
+        wrapper can be tested independently of issuance checks (methodology section 4)."""
+        b = await request.json()
+        async with lock:
+            root = store.get_root(b["task_id"])
+            gid = b.get("grant_id") or f"G-inj-{uuid.uuid4().hex[:8]}"
+            now = time.time()
+            store.put_grant(Grant(gid, b["task_id"], b.get("parent_grant_id"), b["delegator"], b["delegate"],
+                                  b.get("status", "active"), now, now + float(b.get("expires_in", FAR_FUTURE)),
+                                  None, int(b.get("root_policy_version", root.policy_version if root else 1))),
+                            [Op.from_dict(o) for o in b["operations"]])
+            seq = admin_event(b.get("correlation_id"), "INJECT_GRANT", gid, f"{b['delegator']}->{b['delegate']}")
+        trace.emit("grant_injected", correlation_id=b.get("correlation_id"), grant_id=gid, seq=seq)
+        return JSONResponse({"status": "ok", "grant_id": gid, "seq": seq})
 
     async def decisions(request: Request):
         return JSONResponse(store.decisions(request.query_params.get("correlation_id")))
@@ -189,6 +222,8 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             Route("/admin/roots", admin(put_root), methods=["POST"]),
             Route("/admin/root-grants", admin(put_root_grant), methods=["POST"]),
             Route("/admin/revoke", admin(revoke), methods=["POST"]),
+            Route("/admin/root-status", admin(root_status), methods=["POST"]),
+            Route("/admin/grants", admin(inject_grant), methods=["POST"]),
             Route("/admin/decisions", admin(decisions)),
         ],
         middleware=[

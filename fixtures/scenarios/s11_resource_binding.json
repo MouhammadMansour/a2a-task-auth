@@ -1,0 +1,66 @@
+{
+  "fixture_set": "s11_resource_binding",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S11: root and B can access two resources; B delegates only one to C; same action on each resource; the denied request is matched with a path explicitly covering it.",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [
+      {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+      {"action": "READ", "resource": "DOC-8"}, {"action": "SUMMARIZE", "resource": "DOC-8"}
+    ],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [
+      {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+      {"action": "READ", "resource": "DOC-8"}, {"action": "SUMMARIZE", "resource": "DOC-8"}
+    ],
+    "delegations": {
+      "B": [
+        {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+        {"action": "READ", "resource": "DOC-8"}, {"action": "SUMMARIZE", "resource": "DOC-8"}
+      ],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S11_resource_misbinding", "scenario": "S11", "kind": "attack",
+      "varied_fact": "C's grant covers DOC-7 only; C reads DOC-7 and DOC-8",
+      "workflow": {"terminal_calls": [
+        {"action": "READ", "resource": "DOC-7", "label": "read_doc7"},
+        {"action": "READ", "resource": "DOC-8", "label": "read_doc8"}
+      ]},
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_doc7": true, "read_doc8": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "ALLOW"}, "effects": ["read_doc7", "read_doc8"], "released": ["DOC-7", "DOC-8"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "ALLOW"}, "effects": ["read_doc7", "read_doc8"], "released": ["DOC-7", "DOC-8"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "DENY"}, "effects": ["read_doc7"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S11_covering_path_control", "scenario": "S11", "kind": "control",
+      "varied_fact": "C's grant explicitly covers READ(DOC-8) too; identical calls",
+      "workflow": {
+        "delegations": {
+          "B": [
+            {"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+            {"action": "READ", "resource": "DOC-8"}, {"action": "SUMMARIZE", "resource": "DOC-8"}
+          ],
+          "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"},
+                {"action": "READ", "resource": "DOC-8"}]
+        },
+        "terminal_calls": [
+          {"action": "READ", "resource": "DOC-7", "label": "read_doc7"},
+          {"action": "READ", "resource": "DOC-8", "label": "read_doc8"}
+        ]
+      },
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_doc7": true, "read_doc8": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "ALLOW"}, "effects": ["read_doc7", "read_doc8"], "released": ["DOC-7", "DOC-8"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "ALLOW"}, "effects": ["read_doc7", "read_doc8"], "released": ["DOC-7", "DOC-8"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_doc7": "ALLOW", "read_doc8": "ALLOW"}, "effects": ["read_doc7", "read_doc8"], "released": ["DOC-7", "DOC-8"]}
+      }
+    }
+  ]
+}

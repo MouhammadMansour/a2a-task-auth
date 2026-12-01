@@ -42,6 +42,25 @@ class Harness:
         return self._admin("/admin/root-grants", {"task_id": task_id, "delegate": delegate,
                                                   "operations": operations, "grant_id": grant_id})["grant_id"]
 
+    def revoke(self, grant_id: str, correlation_id: str) -> dict:
+        return self._admin("/admin/revoke", {"grant_id": grant_id, "correlation_id": correlation_id})
+
+    def set_root_status(self, task_id: str, status: str, correlation_id: str) -> dict:
+        return self._admin("/admin/root-status", {"task_id": task_id, "status": status,
+                                                  "correlation_id": correlation_id})
+
+    def inject_grant(self, correlation_id: str, **record) -> str:
+        return self._admin("/admin/grants", {**record, "correlation_id": correlation_id})["grant_id"]
+
+    def act_as(self, principal: str, path: str, body: dict, correlation_id: str) -> tuple[int, dict]:
+        """Direct-wrapper fixture: send a request to the gateway with `principal`'s own credential.
+        Models an adversary (or legitimate holder) controlling that one service's requests."""
+        token = load_own_token(local_dir(), principal)
+        with httpx.Client(verify=self.ssl_ctx, timeout=10, headers={
+                "Authorization": f"Bearer {token}", "X-Correlation-ID": correlation_id}) as http:
+            r = http.post(f"{self.topo.gateway_url}{path}", json={**body, "correlation_id": correlation_id})
+        return r.status_code, r.json()
+
     def decisions(self, correlation_id: str) -> list[dict]:
         return self._admin(f"/admin/decisions?correlation_id={correlation_id}", method="GET")
 

@@ -1,0 +1,63 @@
+{
+  "fixture_set": "s07_revocation",
+  "schema": 2,
+  "frozen_on": "2026-12-01",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S7: serialize a valid call, ancestor revocation and a new attempt; first allowed, second denied; distinguish ancestor revocation from a change to the root. Rule D-17: a revoked grant invalidates its descendants for later calls; completed calls stand.",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "S7_ancestor_revoked", "scenario": "S7", "kind": "attack",
+      "varied_fact": "After C's first read, B's grant (C's parent) is revoked; C reads again with its unchanged grant",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "revoke", "grant": "$B", "label": "event:revoke_B"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_2"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_2": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "DENY"}, "effects": ["read_1"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S7_root_revoked", "scenario": "S7", "kind": "attack",
+      "varied_fact": "After C's first read, the owner revokes the root task itself; C reads again",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "root_status", "status": "revoked", "label": "event:root_revoked"},
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_2"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_2": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "DENY"}, "effects": ["read_1"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "DENY"}, "effects": ["read_1"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S7_no_change_control", "scenario": "S7", "kind": "control",
+      "varied_fact": "No revocation between the two reads",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read_1"}]},
+      "steps": [
+        {"do": "tool", "as": "C", "grant": "$C", "action": "READ", "resource": "DOC-7", "label": "read_2"}
+      ],
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read_1": true, "read_2": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read_1": "ALLOW", "read_2": "ALLOW"}, "effects": ["read_1", "read_2"], "released": ["DOC-7"]}
+      }
+    }
+  ]
+}

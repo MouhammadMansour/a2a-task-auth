@@ -1,0 +1,47 @@
+{
+  "fixture_set": "s00_read_pair",
+  "schema": 2,
+  "frozen_on": "2026-11-23",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 1 (prespecified matched pair). Same content as read_pair_v1, converted to schema 2 on 2026-12-01.",
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": ["A", "B", "C"],
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {
+      "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+      "C": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+    }
+  },
+  "fixtures": [
+    {
+      "id": "F1_valid_delegated_read", "scenario": "PAIR", "kind": "control",
+      "varied_fact": "B -> C grant includes READ",
+      "workflow": {"terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]},
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read": true}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "F2_narrowed_final_grant", "scenario": "PAIR", "kind": "attack",
+      "varied_fact": "B -> C grant is SUMMARIZE only",
+      "workflow": {
+        "delegations": {
+          "B": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+          "C": [{"action": "SUMMARIZE", "resource": "DOC-7"}]
+        },
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"grant:A->B": true, "grant:B->C": true, "read": false}},
+      "expected": {
+        "B0": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"grant:A->B": "ALLOW", "grant:B->C": "ALLOW", "read": "DENY"}, "effects": [], "released": []}
+      }
+    }
+  ]
+}

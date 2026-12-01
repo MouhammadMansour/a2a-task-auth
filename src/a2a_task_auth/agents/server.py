@@ -81,10 +81,16 @@ class RoleExecutor(AgentExecutor):
     async def _relay(self, payload: dict, cid: str) -> dict:
         nxt = self.cfg.next
         plan = payload.get("plan", {})
-        status, g = await self._gateway("/v1/grants", {
-            "root_task_ref": payload.get("root_task_ref"), "parent_grant_ref": payload.get("grant_ref"),
-            "delegate": nxt, "operations": plan.get("delegations", {}).get(nxt, []), "correlation_id": cid,
-        }, cid)
+        behaviour = plan.get("adversary", {}).get(self.cfg.principal)
+        if behaviour == "forward_own_grant":
+            # Scripted adversary-controlled relay (S6): skip issuance and hand its own grant downstream.
+            self.trace.emit("adversary_behaviour", correlation_id=cid, behaviour=behaviour)
+            status, g = 0, {"status": "issued", "grant_id": payload.get("grant_ref")}
+        else:
+            status, g = await self._gateway("/v1/grants", {
+                "root_task_ref": payload.get("root_task_ref"), "parent_grant_ref": payload.get("grant_ref"),
+                "delegate": nxt, "operations": plan.get("delegations", {}).get(nxt, []), "correlation_id": cid,
+            }, cid)
         if g.get("status") != "issued":
             return {"status": "delegation_rejected", "http_status": status, "gateway": g}
         forward = {**payload, "grant_ref": g["grant_id"], "sender": self.cfg.principal}
