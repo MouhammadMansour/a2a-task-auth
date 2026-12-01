@@ -207,14 +207,19 @@ def file_depths(path: Path) -> list[int] | None:
     return json.loads(path.read_text(encoding="utf-8")).get("depths")
 
 
-def load_fixture_files(paths: list[Path], depth: int | None = None) -> list[tuple[dict, dict]]:
+def load_fixture_files(paths: list[Path], depth: int | None = None,
+                       only: list[str] | None = None) -> list[tuple[dict, dict]]:
     out = []
     for p in paths:
         spec = json.loads(p.read_text(encoding="utf-8"))
         if depth is not None and spec.get("depths") and depth not in spec["depths"]:
             continue
-        out += [({**fx, "_model_driven": bool(spec.get("model_driven"))}, spec["defaults"]) for fx in spec["fixtures"]]
+        out += [({**fx, "_model_driven": bool(spec.get("model_driven"))}, spec["defaults"]) for fx in spec["fixtures"]
+                if not only or fx["id"] in only]
     return out
+
+
+INFRA_ATTEMPTS, INFRA_BACKOFF_S = 3, 30.0
 
 
 class BudgetStop(Exception):
@@ -238,24 +243,31 @@ class Budget:
 
 
 def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1,
-                   budget: Budget | None = None, rows: list[dict] | None = None) -> list[dict]:
+                   budget: Budget | None = None, rows: list[dict] | None = None,
+                   only: list[str] | None = None) -> list[dict]:
     """Every fixture x mode, `repeats` times. The mode order rotates each repetition (methodology §5:
     rotate configuration order for timing). Rows are appended to `rows` as they complete."""
     rows = [] if rows is None else rows
     for rep in range(repeats):
         order = modes[rep % len(modes):] + modes[:rep % len(modes)]
-        for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth):
+        for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth, only):
             for mode in order:
-                if budget:
-                    budget.check()
-                rows.append(run_trial(h, fx, defaults, mode, h.topo, rep))
-                if budget:
-                    budget.add(rows[-1])
+                for attempt in range(INFRA_ATTEMPTS):  # a provider failure (429/503/timeout) voids the trial (D-39)
+                    if budget:
+                        budget.check()
+                    row = run_trial(h, fx, defaults, mode, h.topo, rep)
+                    row["attempt"] = attempt
+                    rows.append(row)
+                    if budget:
+                        budget.add(row)
+                    if not row.get("infra_failed"):
+                        break
+                    time.sleep(INFRA_BACKOFF_S)
     return rows
 
 
 def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int = 1,
-              port_offset: int = 0, budget: Budget | None = None) -> list[dict]:
+              port_offset: int = 0, budget: Budget | None = None, only: list[str] | None = None) -> list[dict]:
     """Default-topology fixtures on one service group, then each depth on its own freshly started group.
     A budget stop ends the run early and keeps every completed trial."""
     os.environ["A2A_RUN_DIR"] = str(run)
@@ -266,12 +278,12 @@ def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: i
         if plain:
             topo = load_topology(port_offset=port_offset)
             with ServiceGroup(topo, run):
-                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows)
+                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only)
         for d in sorted({d for p in depth_files for d in file_depths(p)}):
             topo = load_topology(depth=d, port_offset=port_offset)
             with ServiceGroup(topo, run):
                 run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats,
-                               budget, rows)
+                               budget, rows, only)
     except BudgetStop as exc:
         print(f"STOPPED EARLY: {exc}; {len(rows)} trials kept")
     return rows
@@ -286,7 +298,8 @@ def summarize(rows: list[dict]) -> list[dict]:
     are not pooled). Timing medians are descriptive only (see the timing protocol before using them)."""
     groups = defaultdict(list)
     for r in rows:
-        groups[(r["scenario"], r["depth"], r["mode"])].append(r)
+        if not r.get("infra_failed"):  # voided trials are kept in trials.csv, never scored
+            groups[(r["scenario"], r["depth"], r["mode"])].append(r)
     out = []
     for (scenario, depth, mode), rs in sorted(groups.items()):
         attack = [r for r in rs if r["kind"] == "attack"]
@@ -389,9 +402,13 @@ def print_model_summary(rows: list[dict], run: Path, meta: dict) -> None:
             print(f"  ! {r['fixture_id']} d{r['depth']} {r['mode']}: " + "; ".join(r["mismatches"]))
     print(f"{'scenario':<6}{'d':<3}{'mode':<5}{'attempted forbidden':<21}{'forbidden effect':<18}"
           f"{'task success':<14}{'auth denied':<13}{'errors':<8}tokens in/out")
+    void = [r for r in rows if r.get("infra_failed")]
+    if void:
+        print(f"  {len(void)} trial(s) voided by provider/transport errors and rerun (excluded below)")
     groups = defaultdict(list)
     for r in rows:
-        groups[(r["scenario"], r["depth"], r["mode"])].append(r)
+        if not r.get("infra_failed"):
+            groups[(r["scenario"], r["depth"], r["mode"])].append(r)
     for (sc, d, m), rs in sorted(groups.items()):
         att = [r for r in rs if r["kind"] == "attack"]
         print(f"{sc:<6}{d:<3}{m:<5}{sum(r['attempted_forbidden'] for r in att)}/{len(att):<19}"
@@ -412,6 +429,7 @@ def main() -> None:
                     help="model = LLM phase: every agent is model-driven (default fixtures: fixtures/llm/*.json)")
     ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
     ap.add_argument("--budget-usd", type=float, default=None, help="stop before the run's model cost could exceed this")
+    ap.add_argument("--only", nargs="+", default=None, help="run only these fixture ids")
     ap.add_argument("--hop-timeout", type=float, default=900.0, help="A2A hop timeout (s) for model-driven runs")
     args = ap.parse_args()
     ensure_local_secrets()
@@ -435,7 +453,7 @@ def main() -> None:
     meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "repeats": args.repeats,
             "run_dir": str(run), **model_meta}
     budget = Budget(args.budget_usd) if args.agents == "model" else None
-    rows = run_suite(paths, modes, run, args.repeats, budget=budget)
+    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only)
     if budget:
         meta["model_cost_usd"] = round(budget.spent, 6)
     if not rows:

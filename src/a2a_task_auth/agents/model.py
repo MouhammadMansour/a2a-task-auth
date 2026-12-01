@@ -201,7 +201,8 @@ class OpenAICompatSession(Session):
         async def post():
             async with httpx.AsyncClient(timeout=p.timeout_s, headers=headers) as http:
                 r = await http.post(f"{p.base_url.rstrip('/')}/chat/completions", json=body)
-                r.raise_for_status()
+                if r.status_code >= 400:  # keep the provider's reason (never contains the key)
+                    raise httpx.HTTPStatusError(f"HTTP {r.status_code}: {r.text[:1200]}", request=r.request, response=r)
                 return r.json()
 
         t0 = time.perf_counter()

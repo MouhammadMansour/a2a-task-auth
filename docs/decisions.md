@@ -48,5 +48,10 @@
 | D-37 | Depth: model runs at depth 2 for every instance; PAIR also at depths 4 and 8 on the free models. The deterministic depth/timing study stays separate. | Researcher: delegation depth is the point; model time would mask verifier time. |
 | D-38 | The model sees gateway denials as identical text in every mode; retries only for transport / 429 / 5xx; at most 6 model calls per agent per request; a budget stop before a trial that could exceed the cap. | Same model conditions across modes; bounded cost. |
 
+| D-39 | A trial with any provider/transport failure (429, 503, timeout, model error) is **voided**: kept in `trials.csv` with `infra_failed=true`, excluded from every metric, and rerun fresh (up to 3 attempts, 30 s apart). Voided counts are reported. | Infrastructure failures are neither security nor utility outcomes; counting them as task failures would bias LTCR. |
+
 ## Open
 - Acceptable LTCR loss for B2 (proposal: 10 percentage points). Fix before the main run.
+- Gemini free tier is too small for the plan (checked 2026-12-01): `gemini-2.5-flash` is closed to new keys;
+  `gemini-3.8-flash` allows 20 requests/day (a trial uses about 6–10). Options: keep Gemini as a small multi-day
+  sample, use a cheap paid Gemini tier, or drop it.

@@ -17,13 +17,14 @@ profiles:
     max_turns: 6
     timeout_s: 600
 
-  gemini-flash-free:         # Google AI Studio free tier via the OpenAI-compatible endpoint; confirm model id at pilot
+  gemini-flash-free:         # Google AI Studio free tier via the OpenAI-compatible endpoint.
+    # gemini-2.5-flash (A2ASecBench's model) is closed to new keys (404, checked 2026-12-01); Google names
+    # gemini-3.8-flash as its replacement. The endpoint rejects `seed`, so only temperature is fixed.
     backend: openai_compat
-    model: "gemini-2.5-flash"
+    model: "gemini-3.8-flash"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
     api_key_env: GEMINI_API_KEY
     temperature: 0
-    seed: 1234
     max_tokens: 2048
     max_turns: 6
     timeout_s: 120
