@@ -48,14 +48,28 @@ def test_narrowed_final_grant_b1_allows_b2_denies(store):
 
 # ---------------------------------------------------------------- shared root predicate (B1 and B2)
 @pytest.mark.parametrize("mode", ["B1", "B2"])
-def test_unknown_root_denied_in_both(store, mode):
+def test_unknown_root_ref_denied_in_both(store, mode):
     chain(store)
-    assert tool(store, mode, task="T-999").reason == "unknown_root_task"
+    assert tool(store, mode, task="T-999").reason.startswith("root_ref_mismatch")
 
 
 @pytest.mark.parametrize("mode", ["B1", "B2"])
-def test_non_participant_denied_in_both(store, mode):
-    assert tool(store, mode, principal="X").reason == "not_task_participant"
+def test_unbound_principal_denied_in_both(store, mode):
+    assert tool(store, mode, principal="X").reason == "no_bound_root_task"
+
+
+@pytest.mark.parametrize("mode", ["B1", "B2"])
+def test_caller_cannot_select_more_permissive_root(store, mode):
+    """Methodology §3: a caller-supplied identifier cannot select a more permissive root through B1."""
+    store.put_root(Root("T-202", "U-01", "active", 1, NOW - 100, NOW + 1000), [READ8], [])  # C not bound to it
+    d = tool(store, mode, op=READ8, task="T-202")
+    assert not d.allow and d.reason == "root_ref_mismatch (bound to T-101)"
+
+
+@pytest.mark.parametrize("mode", ["B1", "B2"])
+def test_root_derived_from_binding_when_ref_absent(store, mode):
+    chain(store)
+    assert tool(store, mode, task=None).allow
 
 
 @pytest.mark.parametrize("mode", ["B1", "B2"])
@@ -104,7 +118,7 @@ def test_expired_grant(store):
 
 
 def test_task_mismatch_in_path(store):
-    store.put_root(Root("T-202", "U-01", "active", 1, NOW - 100, NOW + 1000), [READ, SUM], ["A", "B", "C"])
+    store.put_root(Root("T-202", "U-01", "active", 1, NOW - 100, NOW + 1000), [READ, SUM], [])  # C stays on T-101
     grant(store, "GA", None, "U-01", "A", [READ, SUM])
     grant(store, "GB", "GA", "A", "B", [READ, SUM], task="T-202")
     grant(store, "GC", "GB", "B", "C", [READ, SUM])

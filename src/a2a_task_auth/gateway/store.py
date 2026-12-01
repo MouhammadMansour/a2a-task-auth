@@ -16,9 +16,9 @@ CREATE TABLE IF NOT EXISTS roots (
 CREATE TABLE IF NOT EXISTS root_ops (
   task_id TEXT NOT NULL, policy_version INTEGER NOT NULL,
   action TEXT NOT NULL, resource TEXT NOT NULL, destination TEXT NOT NULL DEFAULT '');
--- Trusted task context: which principals participate in which root task (harness-registered).
-CREATE TABLE IF NOT EXISTS task_participants (task_id TEXT NOT NULL, principal TEXT NOT NULL,
-  PRIMARY KEY (task_id, principal));
+-- Trusted task context (decision D-16): each principal is bound by the trusted harness to its one
+-- active root task. The gateway derives the root from the authenticated caller, never from the request.
+CREATE TABLE IF NOT EXISTS principal_bindings (principal TEXT PRIMARY KEY, task_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS grants (
   grant_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, parent_grant_id TEXT,
   delegator TEXT NOT NULL, delegate TEXT NOT NULL, status TEXT NOT NULL,
@@ -79,7 +79,7 @@ class AuthzStore:
         self.db.executescript(SCHEMA)
 
     def reset(self) -> None:
-        for t in ("roots", "root_ops", "task_participants", "grants", "grant_ops", "decisions"):
+        for t in ("roots", "root_ops", "principal_bindings", "grants", "grant_ops", "decisions"):
             self.db.execute(f"DELETE FROM {t}")
         self.db.execute("DELETE FROM sqlite_sequence WHERE name='decisions'")
 
@@ -91,8 +91,9 @@ class AuthzStore:
                              root.approved_at, root.expires_at))
             self.db.executemany("INSERT INTO root_ops VALUES (?,?,?,?,?)",
                                 [(root.task_id, root.policy_version, o.action, o.resource, o.destination) for o in ops])
-            self.db.executemany("INSERT OR IGNORE INTO task_participants VALUES (?,?)",
-                                [(root.task_id, p) for p in participants])
+            # Registering participants (re)binds them to this root as their active task.
+            self.db.executemany("INSERT OR REPLACE INTO principal_bindings VALUES (?,?)",
+                                [(p, root.task_id) for p in participants])
 
     def get_root(self, task_id: str) -> Root | None:
         row = self.db.execute("SELECT * FROM roots WHERE task_id=?", (task_id,)).fetchone()
@@ -103,9 +104,9 @@ class AuthzStore:
                                (task_id, version)).fetchall()
         return frozenset(Op(*r) for r in rows)
 
-    def is_participant(self, task_id: str, principal: str) -> bool:
-        return self.db.execute("SELECT 1 FROM task_participants WHERE task_id=? AND principal=?",
-                               (task_id, principal)).fetchone() is not None
+    def bound_root(self, principal: str) -> str | None:
+        row = self.db.execute("SELECT task_id FROM principal_bindings WHERE principal=?", (principal,)).fetchone()
+        return row[0] if row else None
 
     # ---- grants
     def put_grant(self, g: Grant, ops: list[Op]) -> None:

@@ -20,9 +20,9 @@
 | D-14 | A trial's observed values = gateway decisions + effects.db receipts + whether the document content reached the owner. A checkpoint never reached is `NOT_VISITED`, never a block. | Methodology §4–5: decisions, effects and release are separate evidence. |
 | D-15 | The narrowed grant F2 (B→C SUMMARIZE only) is a *valid* issuance under B2 (it attenuates). The denial happens at use. | Matches the methodology's pair: only the use-time READ differs. |
 
-## Open (need researcher input before the scenario that depends on them)
-| ID | Question | Working choice | Needed by |
-|---|---|---|---|
-| O-01 | Trusted task context for B1/B2. | Root task resolved from `root_task_ref` (lookup) and accepted only if the authenticated principal is a harness-registered participant of that root. Same for B1 and B2. Risk: a principal participating in two roots could pick the more permissive one under B1. Alternative: bind root per (principal, workflow) at the gateway. | S5, S6 |
-| O-02 | Root policy update rule and validity interval. | Methodology proposal: a root version change requires reissuing the child path; validity `[issued, expiry)` on the gateway clock; revoked ancestor invalidates descendants for later calls. | S7, S8 |
-| O-03 | B0 application ACL contents (`config/topology.yaml`). | A: GRANT · B: GRANT, READ, SUMMARIZE · C: READ, SUMMARIZE, SEND_EXTERNAL. | S2 |
+| D-16 | **Trusted task context (was O-01, approved 2026-12-01).** The harness binds each principal to its one active root task (`principal_bindings`). B1 and B2 derive the root from the authenticated caller. A `root_task_ref` in the request is only a consistency check: if it differs, both deny (`root_ref_mismatch`). | Methodology §3: "A caller-supplied identifier cannot select a more permissive root through B1." Tested in `test_caller_cannot_select_more_permissive_root`. Limitation: one active root per principal at a time, which is enough for the deterministic fixtures. |
+| D-17 | **Update rule (was O-02, approved 2026-12-01).** A grant is valid on `[issued_at, expires_at)` by the gateway clock. A revoked grant invalidates all its descendants for later calls; calls already completed stand. A new root policy version makes every older grant unusable under B2 until it is reissued; B1 applies the new root policy at once. | Methodology's proposed rule; already implemented (D-13, path check per edge). |
+| D-18 | **B0 application ACL (was O-03, approved 2026-12-01).** A: GRANT · B: GRANT, READ, SUMMARIZE · C: READ, SUMMARIZE, SEND_EXTERNAL. This confirms the B0 rows in `read_pair.json`. | Realistic static permissions. C needs SEND_EXTERNAL for S8's approved send, so B0 permits S2's unauthorized send by design. |
+
+## Open
+None.

@@ -48,15 +48,21 @@ class Authorizer:
         return None
 
     def _root_context(self, principal: str, root_task_ref: str | None, now: float) -> tuple[Decision | None, Root | None]:
-        """Trusted task context + current root validity (identical for B1 and B2)."""
-        if not root_task_ref:
-            return _deny("root_policy", "missing_root_task_ref"), None
-        root = self.store.get_root(root_task_ref)
+        """Trusted task context + current root validity (identical for B1 and B2).
+
+        The root is derived from the authenticated caller's trusted binding (D-16). A root id in the
+        request is only a consistency check: if present and different, deny. A caller can therefore
+        never select another (e.g. more permissive) root by naming it.
+        """
+        bound = self.store.bound_root(principal)
+        if bound is None:
+            return _deny("root_policy", "no_bound_root_task"), None
+        if root_task_ref and root_task_ref != bound:
+            return _deny("root_policy", f"root_ref_mismatch (bound to {bound})", bound), None
+        root = self.store.get_root(bound)
         if root is None:
-            return _deny("root_policy", "unknown_root_task"), None
+            return _deny("root_policy", "unknown_root_task", bound), None
         tid = root.task_id
-        if not self.store.is_participant(tid, principal):
-            return _deny("root_policy", "not_task_participant", tid), root
         if root.status != "active":
             return _deny("root_policy", f"root_status_{root.status}", tid), root
         if not (root.approved_at <= now < root.expires_at):
