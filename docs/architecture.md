@@ -20,7 +20,7 @@ All links are HTTPS (local CA) with bearer authentication.
 | Roles | `relay` (A, B): ask GW to record a grant for `next`, forward work via A2A. `terminal` (C): perform plan's tool calls at GW. Deterministic; no LLM. |
 | Tool Gateway | Starlette app. `/v1/grants` (issuance), `/v1/tools/{action}` (use), `/admin/*` (HARNESS only). One asyncio lock serializes every state change and every authorize→effect sequence. |
 | Wrapper | `gateway/authz.py`. Layered: B0 = ACL; B1 = B0 + root context/policy; B2 = B1 + full path check at issuance and use. Exceptions ⇒ DENY (`stage=verifier`). |
-| Trusted store | `authz.db` (SQLite): roots, root_ops (versioned), task_participants, grants (+ parent, delegator, delegate, status, expiry, revocation), grant_ops, decisions (seq, mode, stage, reason, verifier_ns). |
+| Trusted store | `authz.db` (SQLite): roots, root_ops (versioned), principal_bindings (caller to active root, D-16), grants (+ parent, delegator, delegate, status, expiry, revocation), grant_ops, decisions (seq, mode, stage, reason, verifier_ns). |
 | Effect observer | `effects.db`: written only by `MockTools` after an ALLOW; each receipt links to `decision_seq`. Harness reads the file directly (read-only), not via the gateway API. |
 
 ## Identifiers
