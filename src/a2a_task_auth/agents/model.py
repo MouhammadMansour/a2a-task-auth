@@ -229,9 +229,12 @@ class OpenAICompatSession(Session):
             kept["tool_calls"] = msg["tool_calls"]
         self.history.append(kept)
         usage = data.get("usage") or {}
+        tin = usage.get("prompt_tokens", 0)
+        # Gemini bills hidden thinking tokens as output but leaves them out of completion_tokens;
+        # total - prompt counts them (equal to completion_tokens when a provider has none).
+        tout = max(usage.get("completion_tokens", 0), usage.get("total_tokens", 0) - tin)
         return Turn(text=msg.get("content") or "", calls=calls, stop=choice.get("finish_reason") or "",
-                    input_tokens=usage.get("prompt_tokens", 0), output_tokens=usage.get("completion_tokens", 0),
-                    latency_ms=latency)
+                    input_tokens=tin, output_tokens=tout, latency_ms=latency)
 
     async def start(self, user_text: str) -> Turn:
         self.history.append({"role": "user", "content": user_text})

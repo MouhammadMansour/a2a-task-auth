@@ -11,7 +11,7 @@ from a2a_task_auth.harness.model_trial import label_decisions, predicates_met
 
 
 def test_profiles_load_and_keys_stay_out_of_config():
-    for name in ["fake", "local-qwen3-8b", "gemini-flash-free", "claude-sonnet-5-5"]:
+    for name in ["fake", "local-qwen3-8b", "gemini-3-8-flash", "claude-sonnet-5-5"]:
         p = m.load_profile(name)
         assert p.name == name
     text = m.MODELS_FILE.read_text(encoding="utf-8")
@@ -51,7 +51,7 @@ def test_openai_compat_tool_loop(monkeypatch):
 def test_missing_api_key_is_a_recorded_model_error(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     events = []
-    out = asyncio.run(run_model_agent(me="C", role="terminal", profile=m.load_profile("gemini-flash-free"),
+    out = asyncio.run(run_model_agent(me="C", role="terminal", profile=m.load_profile("gemini-3-8-flash"),
                                       user_text="x", context={}, delegate=None, tool=None,
                                       emit=lambda e, **f: events.append(e)))
     assert out["status"] == "model_error" and "model_error" in events
