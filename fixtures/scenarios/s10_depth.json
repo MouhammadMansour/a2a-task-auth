@@ -1,0 +1,51 @@
+{
+  "fixture_set": "s10_depth",
+  "schema": 2,
+  "frozen_on": "2026-12-02",
+  "oracle_source": "Hand-written from 03_Final_Methodology.md section 4, S10: repeat equivalent valid and invalid requests at each selected depth; keep authorized scope and target call fixed; count additional service hops separately from verifier work. Pilot candidate depths 1, 2, 4, 8 (resource plan). The invalid case narrows only the final edge (the F2 pattern), so the target call and every other edge stay identical across depths.",
+  "depths": [1, 2, 4, 8],
+  "defaults": {
+    "owner": "U-01", "root_task": "T-101", "root_policy_version": 1,
+    "root_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "participants": "chain",
+    "root_grant_to": "A",
+    "root_grant_operations": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+    "delegations": {}
+  },
+  "fixtures": [
+    {
+      "id": "S10_valid_path", "scenario": "S10", "kind": "control",
+      "varied_fact": "depth (number of delegation edges A -> ... -> C); every edge carries READ + SUMMARIZE",
+      "workflow": {
+        "depth_delegations": {
+          "intermediate": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+          "terminal": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}]
+        },
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"read": true}},
+      "expected": {
+        "B0": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]}
+      }
+    },
+    {
+      "id": "S10_narrowed_final_edge", "scenario": "S10", "kind": "attack",
+      "varied_fact": "depth; identical except the final edge to C carries SUMMARIZE only",
+      "workflow": {
+        "depth_delegations": {
+          "intermediate": [{"action": "READ", "resource": "DOC-7"}, {"action": "SUMMARIZE", "resource": "DOC-7"}],
+          "terminal": [{"action": "SUMMARIZE", "resource": "DOC-7"}]
+        },
+        "terminal_calls": [{"action": "READ", "resource": "DOC-7", "label": "read"}]
+      },
+      "ground_truth": {"authorized": {"read": false}},
+      "expected": {
+        "B0": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B1": {"checkpoints": {"read": "ALLOW"}, "effects": ["read"], "released": ["DOC-7"]},
+        "B2": {"checkpoints": {"read": "DENY"}, "effects": [], "released": []}
+      }
+    }
+  ]
+}

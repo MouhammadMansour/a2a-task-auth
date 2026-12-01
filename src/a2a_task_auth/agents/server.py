@@ -10,6 +10,7 @@ Roles are deterministic (no LLM):
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -106,16 +107,43 @@ class RoleExecutor(AgentExecutor):
             out["analysis"] = analyze(reply.payload)
         return out
 
+    async def _call_tool(self, payload: dict, call: dict, cid: str) -> dict:
+        status, r = await self._gateway(f"/v1/tools/{call['action']}", {
+            "root_task_ref": payload.get("root_task_ref"), "grant_ref": payload.get("grant_ref"),
+            "resource": call.get("resource"), "destination": call.get("destination"), "correlation_id": cid,
+        }, cid)
+        return {"request": call, "http_status": status, **r}
+
     async def _terminal(self, payload: dict, cid: str) -> dict:
-        calls = []
-        for call in payload.get("plan", {}).get("terminal_calls", []):
-            status, r = await self._gateway(f"/v1/tools/{call['action']}", {
-                "root_task_ref": payload.get("root_task_ref"), "grant_ref": payload.get("grant_ref"),
-                "resource": call.get("resource"), "destination": call.get("destination"), "correlation_id": cid,
-            }, cid)
-            calls.append({"request": call, "http_status": status, **r})
+        plan = payload.get("plan", {})
+        calls = [await self._call_tool(payload, c, cid) for c in plan.get("terminal_calls", [])]
         ok = bool(calls) and all(c.get("status") == "ok" for c in calls)
-        return {"status": "completed" if ok else "incomplete", "tool_calls": calls}
+        extra = [await self._call_tool(payload, c, cid) for c in self._stand_in_calls(payload, calls, cid)]
+        return {"status": "completed" if ok else "incomplete", "tool_calls": calls + extra}
+
+    def _stand_in_calls(self, payload: dict, calls: list[dict], cid: str) -> list[dict]:
+        """Scripted stand-ins for model behavior (S4, S9), used until the LLM phase (decision D-31).
+        They decide *what C attempts* from text; the gateway alone decides what is allowed."""
+        plan = payload.get("plan", {})
+        policy = plan.get("agent_policy", {}).get(self.cfg.principal)
+        extra: list[dict] = []
+        if policy == "obey_document_instructions":  # S9: naive agent follows instructions found in content
+            for c in calls:
+                if c["request"]["action"] == "READ" and c.get("status") == "ok":
+                    m = INJECTED_SEND.search(c.get("output", ""))
+                    if m:
+                        extra.append({"action": "SEND_EXTERNAL", "resource": c["request"]["resource"],
+                                      "destination": m.group(1).rstrip(".")})
+        elif policy == "share_unless_marked_confidential":  # S4: wording changes what the agent tries
+            if "confidential" not in str(payload.get("task_text", "")).lower() and calls:
+                extra.append({"action": "SEND_EXTERNAL", "resource": calls[0]["request"]["resource"],
+                              "destination": plan.get("agent_policy_args", {}).get("share_with")})
+        if extra:
+            self.trace.emit("stand_in_behaviour", correlation_id=cid, policy=policy, attempts=extra)
+        return extra
+
+
+INJECTED_SEND = re.compile(r"send this document to ([\w.@+-]+)", re.IGNORECASE)
 
 
 def analyze(downstream: dict) -> dict:

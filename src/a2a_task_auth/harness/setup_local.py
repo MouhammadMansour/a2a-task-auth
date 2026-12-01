@@ -17,9 +17,9 @@ def ensure_local_secrets(force: bool = False) -> bool:
     topo = load_topology()
     base.mkdir(parents=True, exist_ok=True)
     changed = False
-    if force or not all((base / "certs" / f"{s}.pem").exists() for s in [*topo.services]) \
+    if force or not all((base / "certs" / f"{s}.pem").exists() for s in topo.all_services) \
             or not (base / "ca.pem").exists():
-        generate_local_pki(base, topo.services, topo.host)
+        generate_local_pki(base, topo.all_services, topo.host)
         changed = True
     registry = base / "token_registry.json"
     known = set(json.loads(registry.read_text()).values()) if registry.exists() else set()

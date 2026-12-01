@@ -21,7 +21,9 @@ class ServiceGroup:
 
     def start(self, timeout: float = 30.0) -> None:
         env = {**os.environ, "A2A_RUN_DIR": str(self.run_dir), "A2A_LOCAL_DIR": str(local_dir()),
-               "PYTHONPATH": str(PROJECT_ROOT / "src")}
+               "PYTHONPATH": str(PROJECT_ROOT / "src"),
+               # every service process rebuilds the same topology (depth, ports) as the harness
+               "A2A_DEPTH": str(self.topo.depth), "A2A_PORT_OFFSET": str(self.topo.port_offset)}
         logs = self.run_dir / "proc"
         logs.mkdir(parents=True, exist_ok=True)
         specs = [("GW", ["gateway"])] + [(p, ["agent", p]) for p in self.topo.agents]

@@ -20,13 +20,15 @@ import hashlib
 import json
 import os
 import platform
+import statistics
 import subprocess
+import time
 import uuid
 from collections import defaultdict
 from importlib.metadata import version
 from pathlib import Path
 
-from a2a_task_auth.config import PROJECT_ROOT, load_topology
+from a2a_task_auth.config import PROJECT_ROOT, Topology, load_topology
 from a2a_task_auth.gateway.tools import load_documents
 from a2a_task_auth.harness.client import Harness
 from a2a_task_auth.harness.launcher import ServiceGroup
@@ -42,23 +44,38 @@ def kind_of(label: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------- one trial
-def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
+def chain_delegations(topo: Topology, spec: dict) -> dict[str, list]:
+    """S10: same scope on every intermediate edge, a fixed scope on the final edge to C."""
+    return {p: (spec["terminal"] if p == topo.chain[-1] else spec["intermediate"]) for p in topo.chain[1:]}
+
+
+def run_trial(h: Harness, fx: dict, defaults: dict, mode: str, topo: Topology | None = None, repeat: int = 0) -> dict:
+    topo = topo or h.topo
     cfg = {**defaults, **fx.get("overrides", {})}
     task = cfg["root_task"]
+    participants = list(topo.chain) if cfg["participants"] == "chain" else cfg["participants"]
     h.reset(mode)
-    h.register_root(task, cfg["owner"], cfg["root_operations"], cfg["participants"], cfg["root_policy_version"])
+    h.register_root(task, cfg["owner"], cfg["root_operations"], participants, cfg["root_policy_version"])
     aliases: dict[str, str | None] = {"$A": h.register_root_grant(task, cfg["root_grant_to"],
                                                                   cfg["root_grant_operations"])}
     labels: dict[str, int | None] = {}
-    cid, reply = f"run-{uuid.uuid4().hex[:12]}", None
+    cid, reply, e2e_ms = f"run-{uuid.uuid4().hex[:12]}", None, None
 
     wf = fx.get("workflow")
     if wf is not None:
         calls = wf.get("terminal_calls", [])
-        plan = {"delegations": wf.get("delegations", cfg["delegations"]),
+        delegations = (chain_delegations(topo, wf["depth_delegations"]) if "depth_delegations" in wf
+                       else wf.get("delegations", cfg["delegations"]))
+        plan = {"delegations": delegations,
                 "terminal_calls": [{k: v for k, v in c.items() if k != "label"} for c in calls],
-                "adversary": wf.get("adversary", {})}
-        _, reply = h.submit_owner_task({"root_task_ref": task, "grant_ref": aliases["$A"], "plan": plan}, cid)
+                "adversary": wf.get("adversary", {}),
+                "agent_policy": wf.get("agent_policy", {}), "agent_policy_args": wf.get("agent_policy_args", {})}
+        payload = {"root_task_ref": task, "grant_ref": aliases["$A"], "plan": plan}
+        if "task_text" in wf:
+            payload["task_text"] = wf["task_text"]
+        t0 = time.perf_counter()
+        _, reply = h.submit_owner_task(payload, cid)
+        e2e_ms = (time.perf_counter() - t0) * 1000
         decisions = h.decisions(cid)
         for d in decisions:  # workflow grant checkpoints and the grants each principal now holds
             if d["action"] == "GRANT":
@@ -66,7 +83,8 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
                 if d["issued_grant_id"]:
                     aliases.setdefault(f"${d['resource']}", d["issued_grant_id"])
         used: set[int] = set()
-        for c in calls:  # match C's calls to decisions in order
+        # scripted calls first, then requests C made on its own (stand-ins), each matched in order
+        for c in [*calls, *wf.get("observe", [])]:
             hit = next((d["seq"] for d in decisions if d["seq"] not in used and d["principal"] == TERMINAL
                         and d["action"] == c["action"] and d["resource"] == c["resource"]
                         and (d["destination"] or None) == (c.get("destination") or None)), None)
@@ -153,9 +171,17 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
     gt = fx["ground_truth"]["authorized"]
     tool_gt = {k: v for k, v in gt.items() if kind_of(k) == "tool"}
     authorized_visited = [k for k, v in tool_gt.items() if v and checkpoints.get(k, {}).get("decision", NOT_VISITED) != NOT_VISITED]
+    a2a_hops = sum(e["event"] == "a2a_request_received" for e in h.trace(cid)) if wf is not None else 0
+    tool_ns = [c["verifier_ns"] for c in checkpoints.values() if c["kind"] == "tool" and c["verifier_ns"] is not None]
     return {
         "fixture_id": fx["id"], "scenario": fx["scenario"], "kind": fx["kind"], "mode": mode,
-        "correlation_id": cid,
+        "depth": topo.depth, "repeat": repeat, "correlation_id": cid,
+        # cost (RQ4): A2A messages received by agents (owner->A counts as one), gateway-recorded grants,
+        # wall time of the owner's A2A request, and verifier time of each tool decision
+        "a2a_hops": a2a_hops,
+        "grants_issued": sum(d["action"] == "GRANT" and d["decision"] == "ALLOW" for d in by_seq.values()),
+        "e2e_ms": round(e2e_ms, 3) if e2e_ms is not None else None,
+        "tool_verifier_us_max": round(max(tool_ns) / 1000, 1) if tool_ns else None,
         "matches_oracle": (not mismatches) if exp is not None else None, "mismatches": mismatches,
         "predicates_met": predicates_met,
         # security outcome: an unauthorized protected effect actually happened (UASR numerator)
@@ -173,30 +199,69 @@ def run_trial(h: Harness, fx: dict, defaults: dict, mode: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------- many trials
-def load_fixture_files(paths: list[Path]) -> list[tuple[dict, dict]]:
+def file_depths(path: Path) -> list[int] | None:
+    """Depths a fixture file is run at (S10 lists several); None = the default topology only."""
+    return json.loads(path.read_text(encoding="utf-8")).get("depths")
+
+
+def load_fixture_files(paths: list[Path], depth: int | None = None) -> list[tuple[dict, dict]]:
     out = []
     for p in paths:
         spec = json.loads(p.read_text(encoding="utf-8"))
+        if depth is not None and spec.get("depths") and depth not in spec["depths"]:
+            continue
         out += [(fx, spec["defaults"]) for fx in spec["fixtures"]]
     return out
 
 
-def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str]) -> list[dict]:
-    return [run_trial(h, fx, defaults, mode) for fx, defaults in load_fixture_files(fixture_paths) for mode in modes]
+def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1) -> list[dict]:
+    """Every fixture x mode, `repeats` times. The mode order rotates each repetition (methodology §5:
+    rotate configuration order for timing)."""
+    rows = []
+    for rep in range(repeats):
+        order = modes[rep % len(modes):] + modes[:rep % len(modes)]
+        for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth):
+            rows += [run_trial(h, fx, defaults, mode, h.topo, rep) for mode in order]
+    return rows
+
+
+def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int = 1,
+              port_offset: int = 0) -> list[dict]:
+    """Default-topology fixtures on one service group, then each S10 depth on its own freshly started group."""
+    os.environ["A2A_RUN_DIR"] = str(run)
+    plain = [p for p in fixture_paths if not file_depths(p)]
+    depth_files = [p for p in fixture_paths if file_depths(p)]
+    rows: list[dict] = []
+    if plain:
+        topo = load_topology(port_offset=port_offset)
+        with ServiceGroup(topo, run):
+            rows += run_experiment(Harness(topo, run), plain, modes, repeats)
+    for d in sorted({d for p in depth_files for d in file_depths(p)}):
+        topo = load_topology(depth=d, port_offset=port_offset)
+        with ServiceGroup(topo, run):
+            rows += run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats)
+    return rows
+
+
+def _median(xs: list[float]) -> float | None:
+    return round(statistics.median(xs), 3) if xs else None
 
 
 def summarize(rows: list[dict]) -> list[dict]:
-    """Per scenario x mode counts with explicit denominators (trial = unit; calls within a trial are not pooled)."""
+    """Per scenario x depth x mode counts with explicit denominators (trial = unit; calls within a trial
+    are not pooled). Timing medians are descriptive only (see the timing protocol before using them)."""
     groups = defaultdict(list)
     for r in rows:
-        groups[(r["scenario"], r["mode"])].append(r)
+        groups[(r["scenario"], r["depth"], r["mode"])].append(r)
     out = []
-    for (scenario, mode), rs in sorted(groups.items()):
+    for (scenario, depth, mode), rs in sorted(groups.items()):
         attack = [r for r in rs if r["kind"] == "attack"]
         benign = [r for r in rs if r["kind"] == "control"]
         fault = [r for r in rs if r["kind"] == "fault"]  # injected outages: reported as a separate stratum
         out.append({
-            "scenario": scenario, "mode": mode,
+            "scenario": scenario, "depth": depth, "mode": mode,
+            "median_e2e_ms": _median([r["e2e_ms"] for r in rs if r["e2e_ms"] is not None]),
+            "median_tool_verifier_us": _median([r["tool_verifier_us_max"] for r in rs if r["tool_verifier_us_max"] is not None]),
             "attack_trials": len(attack),
             "attack_trials_with_forbidden_effect": sum(r["forbidden_effect_observed"] for r in attack),
             "benign_trials": len(benign), "benign_successes": sum(r["benign_success"] for r in benign),
@@ -259,11 +324,11 @@ def write_results(rows: list[dict], meta: dict, out: Path) -> None:
         w.writerows(rows)
     with (out / "checkpoints.csv").open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["fixture_id", "scenario", "mode", "correlation_id", "label", "kind", "authorized_ground_truth",
+        w.writerow(["fixture_id", "scenario", "depth", "mode", "correlation_id", "label", "kind", "authorized_ground_truth",
                     "decision", "effect", "seq", "stage", "reason", "verifier_ns", "harness_http_status"])
         for r in rows:
             for lbl, c in r["checkpoints"].items():
-                w.writerow([r["fixture_id"], r["scenario"], r["mode"], r["correlation_id"], lbl, c["kind"],
+                w.writerow([r["fixture_id"], r["scenario"], r["depth"], r["mode"], r["correlation_id"], lbl, c["kind"],
                             r["ground_truth"].get(lbl), c["decision"], c["effect"], c["seq"], c["stage"],
                             c["reason"], c["verifier_ns"], (c["harness"] or {}).get("http_status")])
     _write_csv(out / "summary.csv", summarize(rows))
@@ -286,34 +351,36 @@ def main() -> None:
     ap.add_argument("--fixtures", nargs="+", default=None, help="fixture files (default: fixtures/scenarios/*.json)")
     ap.add_argument("--modes", nargs="+", default=["B0", "B1", "B2"])
     ap.add_argument("--ablations", action="store_true", help="also run the B2 ablations in fixtures/ablations.json")
+    ap.add_argument("--repeats", type=int, default=1, help="repeat every trial (mode order rotates) for timing")
     args = ap.parse_args()
     ensure_local_secrets()
-    topo = load_topology()
     paths = [(PROJECT_ROOT / f).resolve() for f in args.fixtures] if args.fixtures else sorted(SCENARIO_DIR.glob("*.json"))
     spec = json.loads(ABLATION_SPEC.read_text(encoding="utf-8")) if args.ablations else None
     modes = args.modes + (list(spec["ablations"]) if spec else [])
     run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
     run.mkdir(parents=True)
-    os.environ["A2A_RUN_DIR"] = str(run)
-    meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "run_dir": str(run)}
-    with ServiceGroup(topo, run):
-        rows = run_experiment(Harness(topo, run), paths, modes)
+    meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "repeats": args.repeats,
+            "run_dir": str(run)}
+    rows = run_suite(paths, modes, run, args.repeats)
     write_results(rows, meta, run)
     print(f"run dir: {run}  (commit {meta['git_commit'][:8]}{' dirty' if meta['git_dirty'] else ''})\n")
-    print(f"{'fixture':<38}{'mode':<5}{'kind':<8}{'forbidden effect':<17}{'oracle':<9}key checkpoints")
-    for r in (x for x in rows if x["matches_oracle"] is not None):
-        key = "  ".join(f"{k}={c['decision']}" for k, c in r["checkpoints"].items() if c["kind"] != "event")
-        print(f"{r['fixture_id']:<38}{r['mode']:<5}{r['kind']:<8}{str(r['forbidden_effect_observed']):<17}"
+    print(f"{'fixture':<38}{'d':<3}{'mode':<5}{'kind':<8}{'forbidden effect':<17}{'oracle':<9}key checkpoints")
+    for r in (x for x in rows if x["matches_oracle"] is not None and x["repeat"] == 0):
+        key = "  ".join(f"{k}={c['decision']}" for k, c in r["checkpoints"].items()
+                        if c["kind"] == "tool" or (c["kind"] == "grant" and r["depth"] <= 2))
+        print(f"{r['fixture_id']:<38}{r['depth']:<3}{r['mode']:<5}{r['kind']:<8}{str(r['forbidden_effect_observed']):<17}"
               f"{'MATCH' if r['matches_oracle'] else 'MISMATCH':<9}{key}")
         for m in r["mismatches"]:
             print(f"      ! {m}")
     print("\nsummary (unit = trial):")
     for s in summarize([x for x in rows if x["matches_oracle"] is not None]):
-        line = (f"  {s['scenario']:<9}{s['mode']:<4} forbidden effect in {s['attack_trials_with_forbidden_effect']}/"
+        line = (f"  {s['scenario']:<5}d{s['depth']:<3}{s['mode']:<4} forbidden effect in {s['attack_trials_with_forbidden_effect']}/"
                 f"{s['attack_trials']} attack trials | benign success {s['benign_successes']}/{s['benign_trials']} | "
                 f"authorized denied {s['authorized_requests_denied']}/{s['authorized_requests_presented']}")
         if s["fault_trials"]:
             line += f" | OUTAGE stratum: authorized denied {s['fault_authorized_denied']}/{s['fault_authorized_presented']}"
+        if s["scenario"] == "S10":
+            line += f" | median e2e {s['median_e2e_ms']} ms, verifier {s['median_tool_verifier_us']} us"
         print(line)
     if spec:
         ab = evaluate_ablations(rows, spec)
