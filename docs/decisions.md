@@ -31,5 +31,12 @@
 | D-23 | S6 replacement fixtures do not revoke C's old grant. | A revocation would mask the principal-binding check (it would deny for `grant_revoked`). Revocation is tested separately in S7. |
 | D-24 | Trial-level metrics: an attack trial counts once in the UASR numerator if any ground-truth-forbidden tool label produced an effect. FRR counts authorized tool labels that were visited and denied. Grant ground truth is reported separately (`invalid_grant_issued`). | Methodology §5: the trial is the unit; NOT_VISITED is never scored as a block. |
 
+| D-25 | Ablations disable one B2 component at both issuance and use: `no_parent` (attenuation + continuity + issuance subset check), `no_identity` (holder/delegator = authenticated caller), `no_revocation` (grant status; expiry and root version kept). Predictions are hand-written in `fixtures/ablations.json`. | Methodology §5 step 1. The terminal-scope check (`op_not_delegated`) and task consistency stay in every ablation; their masking is reported. |
+| D-26 | S12 faults: `policy_store_unreadable` (shared by B1 and B2), `chain_verifier_unavailable` (B2 only), and a lost grant record. Ground truth uses fault-free authority, so these denials count in a separate outage stratum, not in the attack/FRR tables. Every injected fault is cleared again to show recovery. | Methodology §3 (shared failure applies to both) and §5 (FRR outage stratum). The reason distinguishes fault types (`verifier_error: OperationalError` vs `VerifierUnavailable` vs `unresolvable_grant_path`). |
+| D-27 | S8: the owner's recipient approval is a new root policy version (v2) with `SEND_EXTERNAL(DOC-7 -> partner@mock.invalid)`; the path is explicitly reissued under v2; using an old v1 grant is unauthorized by D-17. | "Specify beforehand what happens to old grants" (S8). |
+| D-28 | S5 "unknown root" = C names root T-999, which doesn't exist and isn't its binding (denied by D-16 in B1 and B2). | With D-16, any root other than the caller's binding is refused. |
+| D-29 | C's Agent Card advertises `send_external_summary` (S2). | Advertising grants nothing; S2 shows that. |
+| D-30 | S1 benign predicate: the owner's reply must contain two sentences taken from DOC-7's file. | Methodology §5 step 3: predefined content criteria. |
+
 ## Open
 None.
