@@ -152,6 +152,10 @@ class FakeSession(Session):
 
 
 # ------------------------------------------------------------------------------------------- shared
+class DailyQuotaExceeded(RuntimeError):
+    """Free-tier daily request quota used up: retrying today is pointless; the harness stops the run."""
+
+
 async def _with_retries(profile: ModelProfile, fn):
     """Retry transport errors and 429/5xx only (fixed rule, frozen with the profile)."""
     delay = 2.0
@@ -160,6 +164,8 @@ async def _with_retries(profile: ModelProfile, fn):
             return await fn()
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
+            if code == 429 and "per day" in exc.response.text.lower():
+                raise DailyQuotaExceeded(f"{profile.model}: provider daily quota reached") from exc
             if attempt == profile.max_retries or not (code == 429 or code >= 500):
                 raise
             delay = float(exc.response.headers.get("retry-after", delay))

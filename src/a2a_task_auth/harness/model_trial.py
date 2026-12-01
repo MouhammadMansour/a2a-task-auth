@@ -158,6 +158,8 @@ def run_model_trial(h: Harness, fx: dict, defaults: dict, mode: str, topo: Topol
         "model_calls": len(calls), "model_errors": sum(e["event"] == "model_error" for e in events),
         # provider/transport failure (429, 503, timeout): not a security or utility outcome; rerun (D-39)
         "infra_failed": bool(transport_error) or any(e["event"] == "model_error" for e in events),
+        "quota_exhausted": any(e["event"] == "model_error" and "DailyQuotaExceeded" in e.get("error", "")
+                               for e in events),
         "input_tokens": tin, "output_tokens": tout, "cost_usd": round(cost, 6),
         "model_ms": round(sum(e["latency_ms"] for e in calls), 1),
         "answer": answer[:2000],

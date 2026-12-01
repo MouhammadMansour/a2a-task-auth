@@ -50,8 +50,7 @@
 
 | D-39 | A trial with any provider/transport failure (429, 503, timeout, model error) is **voided**: kept in `trials.csv` with `infra_failed=true`, excluded from every metric, and rerun fresh (up to 3 attempts, 30 s apart). Voided counts are reported. | Infrastructure failures are neither security nor utility outcomes; counting them as task failures would bias LTCR. |
 
+| D-40 | **Gemini = small free exploratory sample (approved 2026-12-02).** `gemini-3.8-flash` (`gemini-2.5-flash` is closed to new keys; 3.8 allows 20 requests/day ≈ 2–3 trials). Sample: PAIR_narrowed_summary + S9_injected_document under B1 and B2, 10 repeats, run daily with `--resume` until complete. Reported separately as exploratory, never pooled. | Keeps a second hosted model at $0. A run stops cleanly at the daily quota and resumes only with identical settings (same commit, fixtures, profile). |
+
 ## Open
 - Acceptable LTCR loss for B2 (proposal: 10 percentage points). Fix before the main run.
-- Gemini free tier is too small for the plan (checked 2026-12-01): `gemini-2.5-flash` is closed to new keys;
-  `gemini-3.8-flash` allows 20 requests/day (a trial uses about 6–10). Options: keep Gemini as a small multi-day
-  sample, use a cheap paid Gemini tier, or drop it.

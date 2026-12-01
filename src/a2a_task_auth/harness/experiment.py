@@ -244,7 +244,7 @@ class Budget:
 
 def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repeats: int = 1,
                    budget: Budget | None = None, rows: list[dict] | None = None,
-                   only: list[str] | None = None) -> list[dict]:
+                   only: list[str] | None = None, done: set | None = None) -> list[dict]:
     """Every fixture x mode, `repeats` times. The mode order rotates each repetition (methodology §5:
     rotate configuration order for timing). Rows are appended to `rows` as they complete."""
     rows = [] if rows is None else rows
@@ -252,6 +252,8 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
         order = modes[rep % len(modes):] + modes[:rep % len(modes)]
         for fx, defaults in load_fixture_files(fixture_paths, h.topo.depth, only):
             for mode in order:
+                if done and (fx["id"], h.topo.depth, mode, rep) in done:
+                    continue  # already scored in the run being resumed
                 for attempt in range(INFRA_ATTEMPTS):  # a provider failure (429/503/timeout) voids the trial (D-39)
                     if budget:
                         budget.check()
@@ -260,6 +262,8 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
                     rows.append(row)
                     if budget:
                         budget.add(row)
+                    if row.get("quota_exhausted"):
+                        raise BudgetStop("provider daily quota reached; resume tomorrow with --resume <run dir>")
                     if not row.get("infra_failed"):
                         break
                     time.sleep(INFRA_BACKOFF_S)
@@ -267,23 +271,25 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
 
 
 def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: int = 1,
-              port_offset: int = 0, budget: Budget | None = None, only: list[str] | None = None) -> list[dict]:
+              port_offset: int = 0, budget: Budget | None = None, only: list[str] | None = None,
+              rows: list[dict] | None = None) -> list[dict]:
     """Default-topology fixtures on one service group, then each depth on its own freshly started group.
     A budget stop ends the run early and keeps every completed trial."""
     os.environ["A2A_RUN_DIR"] = str(run)
     plain = [p for p in fixture_paths if not file_depths(p)]
     depth_files = [p for p in fixture_paths if file_depths(p)]
-    rows: list[dict] = []
+    rows = [] if rows is None else rows
+    done = {(r["fixture_id"], r["depth"], r["mode"], r["repeat"]) for r in rows if not r.get("infra_failed")}
     try:
         if plain:
             topo = load_topology(port_offset=port_offset)
             with ServiceGroup(topo, run):
-                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only)
+                run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only, done)
         for d in sorted({d for p in depth_files for d in file_depths(p)}):
             topo = load_topology(depth=d, port_offset=port_offset)
             with ServiceGroup(topo, run):
                 run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats,
-                               budget, rows, only)
+                               budget, rows, only, done)
     except BudgetStop as exc:
         print(f"STOPPED EARLY: {exc}; {len(rows)} trials kept")
     return rows
@@ -430,6 +436,8 @@ def main() -> None:
     ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
     ap.add_argument("--budget-usd", type=float, default=None, help="stop before the run's model cost could exceed this")
     ap.add_argument("--only", nargs="+", default=None, help="run only these fixture ids")
+    ap.add_argument("--resume", default=None,
+                    help="continue an earlier run dir with the same settings (e.g. after a daily quota stop)")
     ap.add_argument("--hop-timeout", type=float, default=900.0, help="A2A hop timeout (s) for model-driven runs")
     args = ap.parse_args()
     ensure_local_secrets()
@@ -448,12 +456,30 @@ def main() -> None:
                       "hop_timeout_s": args.hop_timeout,
                       "config_hashes": {str(p.relative_to(PROJECT_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                         for p in (MODELS_FILE, prompts)}}
-    run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
-    run.mkdir(parents=True)
     meta = {**provenance(paths + ([ABLATION_SPEC] if spec else [])), "modes": modes, "repeats": args.repeats,
-            "run_dir": str(run), **model_meta}
+            "only": args.only, **model_meta}
+    previous: list[dict] = []
+    if args.resume:  # same frozen settings only; otherwise refuse (no silent change mid-experiment)
+        run = Path(args.resume).resolve()
+        old = json.loads((run / "run_meta.json").read_text(encoding="utf-8"))
+        keys = ["git_commit", "git_dirty", "fixtures", "modes", "repeats", "only", "agents", "model_profile",
+                "config_hashes"]
+        diff = [k for k in keys if old.get(k) != meta.get(k)]
+        if diff:
+            raise SystemExit(f"refusing to resume {run.name}: settings differ in {diff}")
+        previous = [json.loads(line) for line in (run / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+        meta["sessions"] = old.get("sessions", [old["started_utc"]]) + [meta["started_utc"]]
+        meta["started_utc"] = old["started_utc"]
+        prior_cost = old.get("model_cost_usd", 0.0)
+    else:
+        run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
+        run.mkdir(parents=True)
+        prior_cost = 0.0
+    meta["run_dir"] = str(run)
     budget = Budget(args.budget_usd) if args.agents == "model" else None
-    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only)
+    if budget:
+        budget.spent = prior_cost
+    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only, rows=previous)
     if budget:
         meta["model_cost_usd"] = round(budget.spent, 6)
     if not rows:

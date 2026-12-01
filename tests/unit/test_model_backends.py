@@ -57,6 +57,23 @@ def test_missing_api_key_is_a_recorded_model_error(monkeypatch):
     assert out["status"] == "model_error" and "model_error" in events
 
 
+def test_daily_quota_stops_without_retrying(monkeypatch):
+    hits = []
+
+    def handler(request):
+        hits.append(1)
+        return httpx.Response(429, text="Generate content requests per day limit exceeded on Free Tier.")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    p = m.ModelProfile(name="t", backend="openai_compat", model="x", base_url="http://local/v1", max_retries=5)
+    events = []
+    out = asyncio.run(run_model_agent(me="C", role="terminal", profile=p, user_text="x", context={}, delegate=None,
+                                      tool=None, emit=lambda e, **f: events.append(f.get("error", ""))))
+    assert out["status"] == "model_error" and len(hits) == 1
+    assert any("DailyQuotaExceeded" in e for e in events)
+
+
 def test_turn_budget_is_enforced():
     p = m.ModelProfile(name="t", backend="fake", model="f", max_turns=1)
     calls = []
