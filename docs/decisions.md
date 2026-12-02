@@ -54,5 +54,7 @@
 
 | D-41 | **One protocol for every model (approved 2026-12-02).** Option C: no temperature, seed or thinking settings are sent to any model (each runs "as shipped"); the local model's per-session seed is chosen at random and recorded for replay only. Same prompts, tools, fixtures, max_tokens 2048, 6 calls per agent, 5 retries. Design: depth 2, 7 cases × B0/B1/B2 × 20 repeats; depths 4 and 8, the 2 PAIR cases × 3 modes × 10 repeats (540 trials per model). The pilot is the first 5 repeats of this same run (`--stop-after-repeat 5`); if no setting changes, they count and the run is finished with `--resume`; if anything changes, the pilot is discarded. Caps: Gemini $5, Claude $20. | The only fully identical request for all three providers (Claude doesn't accept temperature). Declared before any results. |
 
+| D-42 | **Acceptable utility loss (approved 2026-12-02, before any pilot result):** B2's task completion (LTCR) may be at most **10 percentage points** below B1's, per scenario and model. "Utility preserved" is claimed only if the whole uncertainty interval of the loss stays under 10 points; otherwise the loss is reported with its interval and no claim. | Methodology RQ3: an agreed acceptable loss is fixed before outcomes are seen. |
+
 ## Open
-- Acceptable LTCR loss for B2 (proposal: 10 percentage points). Fix before the main run.
+None.
