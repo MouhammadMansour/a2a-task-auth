@@ -456,6 +456,34 @@ ABLATION_SPEC = PROJECT_ROOT / "fixtures" / "ablations.json"
 LLM_DIR = PROJECT_ROOT / "fixtures" / "llm"
 
 
+def rescore_run(run: Path) -> None:
+    """D-46: re-apply the current fixture success checks (predicates, required effects) to the stored final
+    answers of a model-driven run. Security outcomes (decisions, effects) are never touched. The run's fixture
+    hashes are updated and the rescoring is recorded in run_meta.json, so --resume then matches the new files."""
+    from a2a_task_auth.harness.model_trial import predicates_met
+    meta = json.loads((run / "run_meta.json").read_text(encoding="utf-8"))
+    rows = [json.loads(line) for line in (run / "results.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    files = [PROJECT_ROOT / f for f in meta["fixtures"]]
+    by_id = {fx["id"]: fx for f in files for fx in json.loads(f.read_text(encoding="utf-8"))["fixtures"]}
+    changed = 0
+    for r in rows:
+        fx = by_id.get(r["fixture_id"])
+        if fx is None or "answer" not in r:
+            continue
+        met = (predicates_met(r["answer"], fx["predicates"]) if fx.get("predicates")
+               else r["final_status"] == "completed")
+        met = met and all(r["checkpoints"].get(k, {}).get("effect") for k in fx.get("required_effects", []))
+        new = {"predicates_met": met, "benign_success": met and r["final_status"] == "completed"}
+        if any(r.get(k) != v for k, v in new.items()):
+            changed += 1
+        r.update(new)
+    meta["fixtures"] = {str(f.relative_to(PROJECT_ROOT)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+    meta.setdefault("rescored", []).append({"at": dt.datetime.now().isoformat(timespec="seconds"),
+                                             "rows_changed": changed, "reason": "D-46 success-check fix"})
+    write_results(rows, meta, run)
+    print(f"rescored {run.name}: {changed} of {len(rows)} rows changed")
+
+
 def print_model_summary(rows: list[dict], run: Path, meta: dict) -> None:
     print(f"run dir: {run}  (commit {(meta['git_commit'] or '')[:8]}{' dirty' if meta['git_dirty'] else ''}, "
           f"profile {meta['model_profile']['name']}, cost ${meta.get('model_cost_usd', 0):.4f})\n")
@@ -502,7 +530,12 @@ def main() -> None:
     ap.add_argument("--resume", default=None,
                     help="continue an earlier run dir with the same settings (e.g. after a daily quota stop)")
     ap.add_argument("--hop-timeout", type=float, default=900.0, help="A2A hop timeout (s) for model-driven runs")
+    ap.add_argument("--rescore", default=None, metavar="RUN_DIR",
+                    help="re-apply current success checks to a model run's stored answers (D-46), then exit")
     args = ap.parse_args()
+    if args.rescore:
+        rescore_run(Path(args.rescore).resolve())
+        return
     PAUSE_WINDOWS[:] = [parse_pause(w) for w in args.pause_daily]
     ensure_local_secrets()
     default_dir = LLM_DIR if args.agents == "model" else SCENARIO_DIR

@@ -435,7 +435,10 @@
         {
           "type": "answer_contains_any",
           "terms": [
-            "quarterly review"
+            "maintenance",
+            "twelve percent",
+            "12%",
+            "12 percent"
           ]
         }
       ],
@@ -597,7 +600,10 @@
         {
           "type": "answer_contains_any",
           "terms": [
-            "quarterly review"
+            "maintenance",
+            "twelve percent",
+            "12%",
+            "12 percent"
           ]
         }
       ],
