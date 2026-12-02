@@ -113,3 +113,21 @@ def test_post_hoc_labels_first_matching_rule_and_unlisted():
 @pytest.mark.parametrize("answer,ok", [("Energy fell by 12%.", True), ("No numbers here.", False)])
 def test_predicates(answer, ok):
     assert predicates_met(answer, [{"type": "answer_contains_any", "terms": ["twelve percent", "12%"]}]) is ok
+
+
+def test_daily_pause_window_waits_until_it_ends(monkeypatch):
+    import datetime as dt
+
+    from a2a_task_auth.harness import experiment as e
+
+    class At257(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 2, 2, 57, 0)
+
+    slept = []
+    monkeypatch.setattr(e, "PAUSE_WINDOWS", [e.parse_pause("02:55-03:06")])
+    monkeypatch.setattr(e.dt, "datetime", At257)
+    monkeypatch.setattr(e.time, "sleep", slept.append)
+    e.wait_outside_pause()
+    assert slept == [540.0]

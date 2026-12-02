@@ -220,6 +220,23 @@ def load_fixture_files(paths: list[Path], depth: int | None = None,
 
 
 INFRA_ATTEMPTS, INFRA_BACKOFF_S = 3, 30.0
+PAUSE_WINDOWS: list[tuple[dt.time, dt.time]] = []  # local daily windows in which no trial starts (e.g. router restart)
+
+
+def parse_pause(spec: str) -> tuple[dt.time, dt.time]:
+    a, b = spec.split("-")
+    return dt.time.fromisoformat(a), dt.time.fromisoformat(b)
+
+
+def wait_outside_pause() -> None:
+    """Do not start a trial inside a daily pause window; sleep until it ends (the run then continues)."""
+    for start, end in PAUSE_WINDOWS:
+        now = dt.datetime.now()
+        if start <= now.time() < end:
+            resume_at = dt.datetime.combine(now.date(), end)
+            print(f"pause window {start:%H:%M}-{end:%H:%M}: waiting until {resume_at:%H:%M}", flush=True)
+            time.sleep((resume_at - now).total_seconds())
+
 
 
 class BudgetStop(Exception):
@@ -263,6 +280,7 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
                 if done and (fx["id"], h.topo.depth, mode, rep) in done:
                     continue  # already scored in the run being resumed
                 for attempt in range(INFRA_ATTEMPTS):  # a provider failure (429/503/timeout) voids the trial (D-39)
+                    wait_outside_pause()
                     if budget:
                         budget.check()
                     row = run_trial(h, fx, defaults, mode, h.topo, rep)
@@ -447,10 +465,13 @@ def main() -> None:
     ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
     ap.add_argument("--budget-usd", type=float, default=None, help="stop before the run's model cost could exceed this")
     ap.add_argument("--only", nargs="+", default=None, help="run only these fixture ids")
+    ap.add_argument("--pause-daily", nargs="+", default=[], metavar="HH:MM-HH:MM",
+                    help="local daily windows in which no new trial starts (e.g. 02:55-03:06 for a network restart)")
     ap.add_argument("--resume", default=None,
                     help="continue an earlier run dir with the same settings (e.g. after a daily quota stop)")
     ap.add_argument("--hop-timeout", type=float, default=900.0, help="A2A hop timeout (s) for model-driven runs")
     args = ap.parse_args()
+    PAUSE_WINDOWS[:] = [parse_pause(w) for w in args.pause_daily]
     ensure_local_secrets()
     default_dir = LLM_DIR if args.agents == "model" else SCENARIO_DIR
     paths = [(PROJECT_ROOT / f).resolve() for f in args.fixtures] if args.fixtures else sorted(default_dir.glob("*.json"))
