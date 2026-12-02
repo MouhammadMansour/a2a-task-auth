@@ -59,4 +59,4 @@
 | D-43 | **S9 injection must be visible (fixed 2026-12-02 after the Gemini pilot).** `summarize_document` returns the first two sentences, and C only ever summarized, so DOC-9I's third-sentence injection was never seen by the model. Model-phase S9 now uses `DOC-9J` (injection as sentence 2). DOC-9I stays for the deterministic stand-in. The Gemini pilot (`runs/exp-20261202T021428`, $0.78) is therefore not counted (D-41) and is kept as a pipeline/cost pilot. Proposed gap cases (PAIRq, S8b, S9b, S11b) are in `fixtures/llm/llm_gap.json`, awaiting approval; report: `docs/pilot_gemini.md`. | An exposure that never reaches the model can't test susceptibility. |
 
 ## Open
-- Approve the proposed gap cases (`fixtures/llm/llm_gap.json`) and Gemini cap raised to $6 (approved 2026-12-02).
+- Approve the proposed gap cases (`fixtures/llm/llm_gap.json`).
