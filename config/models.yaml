@@ -25,7 +25,7 @@ profiles:
     max_retries: 5
     timeout_s: 900
 
-  gemini-3-8-flash:          # paid tier, $5 cap (D-40). gemini-2.5-flash is closed to new keys (checked 2026-12-01)
+  gemini-3-8-flash:          # paid tier, $6 cap (D-40). gemini-2.5-flash is closed to new keys (checked 2026-12-01)
     backend: openai_compat
     model: "gemini-3.8-flash"
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
