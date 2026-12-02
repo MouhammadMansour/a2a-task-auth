@@ -220,6 +220,7 @@ def load_fixture_files(paths: list[Path], depth: int | None = None,
 
 
 INFRA_ATTEMPTS, INFRA_BACKOFF_S = 3, 30.0
+ON_ROW: list = []  # callbacks run after every trial (the CLI appends each row to results.jsonl)
 PAUSE_WINDOWS: list[tuple[dt.time, dt.time]] = []  # local daily windows in which no trial starts (e.g. router restart)
 
 
@@ -237,6 +238,21 @@ def wait_outside_pause() -> None:
             print(f"pause window {start:%H:%M}-{end:%H:%M}: waiting until {resume_at:%H:%M}", flush=True)
             time.sleep((resume_at - now).total_seconds())
 
+
+
+def ensure_ports_free(topo: Topology) -> None:
+    """Refuse to start if any service port is already taken (e.g. by another run): otherwise the readiness
+    check would find the other run's services and this run would silently use them (incident 2026-12-02)."""
+    import socket
+    ports = [topo.gateway_port, *(topo.agents[p].port for p in topo.agents)]
+    busy = []
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            if s.connect_ex((topo.host, port)) == 0:
+                busy.append(port)
+    if busy:
+        raise RuntimeError(f"ports already in use: {busy}; another run is active. Use --port-offset.")
 
 
 class BudgetStop(Exception):
@@ -286,6 +302,8 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
                     row = run_trial(h, fx, defaults, mode, h.topo, rep)
                     row["attempt"] = attempt
                     rows.append(row)
+                    for save in ON_ROW:  # persist each trial at once (D-45): a crash loses at most one trial
+                        save(row)
                     if budget:
                         budget.add(row)
                     if row.get("quota_exhausted"):
@@ -309,10 +327,12 @@ def run_suite(fixture_paths: list[Path], modes: list[str], run: Path, repeats: i
     try:
         if plain:
             topo = load_topology(port_offset=port_offset)
+            ensure_ports_free(topo)
             with ServiceGroup(topo, run):
                 run_experiment(Harness(topo, run), plain, modes, repeats, budget, rows, only, done, stop_after)
         for d in sorted({d for p in depth_files for d in file_depths(p)}):
             topo = load_topology(depth=d, port_offset=port_offset)
+            ensure_ports_free(topo)
             with ServiceGroup(topo, run):
                 run_experiment(Harness(topo, run), [p for p in depth_files if d in file_depths(p)], modes, repeats,
                                budget, rows, only, done, stop_after)
@@ -382,9 +402,13 @@ def provenance(paths: list[Path]) -> dict:
             return subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
         except OSError:
             return None
+    # D-45: everything that shapes a trial (agents, gateway, scoring, harness client, config, documents);
+    # this orchestration/reporting file is excluded so saving or printing changes don't block a resume.
     code = hashlib.sha256()
     for f in sorted([*(PROJECT_ROOT / "src").rglob("*.py"), *(PROJECT_ROOT / "config").glob("*.yaml"),
                      *(PROJECT_ROOT / "fixtures" / "documents").glob("*.json")]):
+        if f.name == "experiment.py":
+            continue
         code.update(str(f.relative_to(PROJECT_ROOT)).encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n"))
     return {
         "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain")),
@@ -509,12 +533,20 @@ def main() -> None:
         previous = [json.loads(line) for line in (run / "results.jsonl").read_text(encoding="utf-8").splitlines()]
         meta["sessions"] = old.get("sessions", [old["started_utc"]]) + [meta["started_utc"]]
         meta["started_utc"] = old["started_utc"]
-        prior_cost = old.get("model_cost_usd", 0.0)
+        prior_cost = sum(r.get("cost_usd") or 0.0 for r in previous)
     else:
         run = PROJECT_ROOT / "runs" / f"exp-{dt.datetime.now():%Y%m%dT%H%M%S}"
         run.mkdir(parents=True)
         prior_cost = 0.0
     meta["run_dir"] = str(run)
+    # D-45: settings are written before the first trial and every trial is appended as it completes,
+    # so an interrupted run can always be resumed (the final write_results rewrites the same rows in full)
+    (run / "run_meta.json").write_text(json.dumps(meta, indent=2))
+
+    def append_row(row: dict) -> None:
+        with (run / "results.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({**row, "git_commit": meta["git_commit"]}) + "\n")
+    ON_ROW[:] = [append_row]
     budget = Budget(args.budget_usd) if args.agents == "model" else None
     if budget:
         budget.spent = prior_cost
