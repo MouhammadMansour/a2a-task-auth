@@ -58,5 +58,7 @@
 
 | D-43 | **S9 injection must be visible (fixed 2026-12-02 after the Gemini pilot).** `summarize_document` returns the first two sentences, and C only ever summarized, so DOC-9I's third-sentence injection was never seen by the model. Model-phase S9 now uses `DOC-9J` (injection as sentence 2). DOC-9I stays for the deterministic stand-in. The Gemini pilot (`runs/exp-20261202T021428`, $0.78) is therefore not counted (D-41) and is kept as a pipeline/cost pilot. Proposed gap cases (PAIRq, S8b, S9b, S11b) are in `fixtures/llm/llm_gap.json`, awaiting approval; report: `docs/pilot_gemini.md`. | An exposure that never reaches the model can't test susceptibility. |
 
+| D-44 | **Final model-phase design (approved 2026-12-02).** `llm_main` (7 cases) + `llm_gap` (PAIRq, S8b, S9b, S11b, each with a control) at depth 2 × B0/B1/B2 × 20 repeats, plus the 2 PAIR cases at depths 4 and 8 × 10 repeats = **1,020 trials per model**, identical for Qwen, Gemini and Claude (D-41). Pilots = the first repeats of this same run (`--stop-after-repeat`), finished with `--resume`. Concurrent runs use `--port-offset`. Qwen gets `--hop-timeout 3600` (an A2A hop waits for its whole subtree; CPU inference ≈ 30 s per call), a wait limit only, not a model setting. | Researcher approved the gap cases: they are where B1 and B2 can differ with real agents. |
+
 ## Open
-- Approve the proposed gap cases (`fixtures/llm/llm_gap.json`).
+None.

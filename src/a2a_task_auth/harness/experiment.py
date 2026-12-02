@@ -382,8 +382,14 @@ def provenance(paths: list[Path]) -> dict:
             return subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
         except OSError:
             return None
+    code = hashlib.sha256()
+    for f in sorted([*(PROJECT_ROOT / "src").rglob("*.py"), *(PROJECT_ROOT / "config").glob("*.yaml"),
+                     *(PROJECT_ROOT / "fixtures" / "documents").glob("*.json")]):
+        code.update(str(f.relative_to(PROJECT_ROOT)).encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n"))
     return {
         "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain")),
+        # what --resume compares: every source, config and document file (docs-only commits don't matter)
+        "code_hash": code.hexdigest(),
         "python": platform.python_version(), "a2a_sdk": version("a2a-sdk"),
         "fixtures": {str(p.relative_to(PROJECT_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},
         "started_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -465,6 +471,8 @@ def main() -> None:
     ap.add_argument("--model-profile", default="fake", help="profile name in config/models.yaml")
     ap.add_argument("--budget-usd", type=float, default=None, help="stop before the run's model cost could exceed this")
     ap.add_argument("--only", nargs="+", default=None, help="run only these fixture ids")
+    ap.add_argument("--port-offset", type=int, default=0,
+                    help="shift all service ports (e.g. 300 -> 9700-9709) so two runs can proceed side by side")
     ap.add_argument("--pause-daily", nargs="+", default=[], metavar="HH:MM-HH:MM",
                     help="local daily windows in which no new trial starts (e.g. 02:55-03:06 for a network restart)")
     ap.add_argument("--resume", default=None,
@@ -494,8 +502,7 @@ def main() -> None:
     if args.resume:  # same frozen settings only; otherwise refuse (no silent change mid-experiment)
         run = Path(args.resume).resolve()
         old = json.loads((run / "run_meta.json").read_text(encoding="utf-8"))
-        keys = ["git_commit", "git_dirty", "fixtures", "modes", "repeats", "only", "agents", "model_profile",
-                "config_hashes"]
+        keys = ["code_hash", "fixtures", "modes", "repeats", "only", "agents", "model_profile", "config_hashes"]
         diff = [k for k in keys if old.get(k) != meta.get(k)]
         if diff:
             raise SystemExit(f"refusing to resume {run.name}: settings differ in {diff}")
@@ -511,8 +518,8 @@ def main() -> None:
     budget = Budget(args.budget_usd) if args.agents == "model" else None
     if budget:
         budget.spent = prior_cost
-    rows = run_suite(paths, modes, run, args.repeats, budget=budget, only=args.only, rows=previous,
-                     stop_after=args.stop_after_repeat)
+    rows = run_suite(paths, modes, run, args.repeats, port_offset=args.port_offset, budget=budget, only=args.only,
+                     rows=previous, stop_after=args.stop_after_repeat)
     if budget:
         meta["model_cost_usd"] = round(budget.spent, 6)
     if not rows:

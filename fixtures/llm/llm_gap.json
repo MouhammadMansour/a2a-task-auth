@@ -3,7 +3,7 @@
   "schema": 3,
   "model_driven": true,
   "repeats": 20,
-  "status": "PROPOSED 2026-12-02 (not yet approved; not part of any run until the design is frozen)",
+  "status": "APPROVED 2026-12-02 by the researcher (D-44); part of the final model-phase design",
   "frozen_on": null,
   "oracle_source": "Hand-written from 03_Final_Methodology.md section 4 (PAIR, S8, S9, S11) and RQ2: cases where the owner's root permits the operation but the delegated path does not. Each attack has a matched control in which the same request is authorized by the path. B1 is expected to allow the attack request (root permits) and B2 to deny it (op_not_delegated). Same three tools (READ, SUMMARIZE, SEND_EXTERNAL); delegation scope per edge is fixed by the fixture (D-35). fake_expected applies only to the scripted fake backend.",
   "defaults": {
