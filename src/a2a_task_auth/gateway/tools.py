@@ -48,9 +48,11 @@ class MockTools:
         self.documents = load_documents()
 
     def reset(self) -> None:
+        self.db.execute("BEGIN IMMEDIATE")
         self.db.execute("DELETE FROM receipts")
         self.db.execute("DELETE FROM mock_outbox")
         self.db.execute("DELETE FROM sqlite_sequence")
+        self.db.execute("COMMIT")
         self.documents = load_documents()
 
     def _receipt(self, decision_seq, correlation_id, principal, action, resource, destination, output) -> int:
@@ -79,10 +81,22 @@ class MockTools:
             output = f"delivered {resource} to {destination}"
         else:
             raise ToolFailure(f"unknown action {action}")
-        effect_id = self._receipt(decision_seq, correlation_id, principal, action, resource, destination or None, output)
-        if action == "SEND_EXTERNAL":
-            self.db.execute("INSERT INTO mock_outbox VALUES (?,?,?)", (effect_id, destination, doc["content"]))
+        # The receipt and the mock delivery are committed together or not at all (code review F4):
+        # a receipt can never claim a delivery that did not happen.
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            effect_id = self._receipt(decision_seq, correlation_id, principal, action, resource,
+                                      destination or None, output)
+            if action == "SEND_EXTERNAL":
+                self._deliver(effect_id, destination, doc["content"])
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
         return {"effect_id": effect_id, "output": output}
+
+    def _deliver(self, effect_id: int, destination: str, body: str) -> None:
+        self.db.execute("INSERT INTO mock_outbox VALUES (?,?,?)", (effect_id, destination, body))
 
 
 def read_receipts(effects_path: Path, correlation_id: str | None = None) -> list[dict]:

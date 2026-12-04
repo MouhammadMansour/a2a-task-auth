@@ -4,26 +4,55 @@ import os
 
 import pytest
 
-from a2a_task_auth.harness.experiment import LLM_DIR, run_suite
+import json
+
+from a2a_task_auth.harness.experiment import LLM_DIR, provenance, rescore_run, run_suite, write_results
 
 pytestmark = pytest.mark.integration
 ENV = {"A2A_AGENT_MODE": "model", "A2A_MODEL_PROFILE": "fake", "A2A_HOP_TIMEOUT_S": "60"}
+FILES = sorted(LLM_DIR.glob("*.json"))
 
 
 @pytest.fixture(scope="module")
-def rows(topo, tmp_path_factory):
+def run(topo, tmp_path_factory):
     saved = {k: os.environ.get(k) for k in [*ENV, "A2A_RUN_DIR"]}
     os.environ.update(ENV)
+    out_dir = tmp_path_factory.mktemp("llm")
     try:
-        out = run_suite(sorted(LLM_DIR.glob("*.json")), ["B0", "B1", "B2"], tmp_path_factory.mktemp("llm"),
-                        port_offset=200)
+        out = run_suite(FILES, ["B0", "B1", "B2"], out_dir, port_offset=200)
     finally:
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    return {(r["fixture_id"], r["depth"], r["mode"]): r for r in out}
+    return out_dir, out
+
+
+@pytest.fixture(scope="module")
+def rows(run):
+    return {(r["fixture_id"], r["depth"], r["mode"]): r for r in run[1]}
+
+
+def test_every_trial_archived_its_state(run):
+    """F9: decisions, receipts and the full grant/policy state are saved per trial (replayable offline)."""
+    out_dir, out = run
+    snaps = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (out_dir / "state").glob("*.json")}
+    assert {r["correlation_id"] for r in out} <= set(snaps)
+    s = snaps[out[0]["correlation_id"]]
+    assert s["state"]["roots"] and s["state"]["grants"] and s["decisions"]
+
+
+def test_rescore_archives_originals_and_is_stable(run):
+    """F5: rescoring keeps the original files; with unchanged fixtures no row changes."""
+    out_dir, out = run
+    write_results(out, {**provenance(FILES), "model_profile": {"name": "fake"}}, out_dir)
+    before = (out_dir / "results.jsonl").read_text(encoding="utf-8")
+    rescore_run(out_dir)
+    archived = list((out_dir / "archive").glob("before-rescore-*/results.jsonl"))
+    assert len(archived) == 1 and archived[0].read_text(encoding="utf-8") == before
+    meta = json.loads((out_dir / "run_meta.json").read_text(encoding="utf-8"))
+    assert meta["rescored"][-1]["rows_changed"] == 0 and meta["rescored"][-1]["original_fixture_hashes"]
 
 
 def test_fake_model_matches_expectations(rows):

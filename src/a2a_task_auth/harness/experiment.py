@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import time
@@ -407,13 +408,12 @@ def provenance(paths: list[Path]) -> dict:
             return subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
         except OSError:
             return None
-    # D-45: everything that shapes a trial (agents, gateway, scoring, harness client, config, documents);
-    # this orchestration/reporting file is excluded so saving or printing changes don't block a resume.
+    # D-45: everything that shapes a trial (agents, gateway, scoring, harness client, config, documents).
+    # Code review F6: this runner file is included too (it implements setup, retries and scoring), so any
+    # change to it blocks a resume instead of silently mixing trials from two versions.
     code = hashlib.sha256()
     for f in sorted([*(PROJECT_ROOT / "src").rglob("*.py"), *(PROJECT_ROOT / "config").glob("*.yaml"),
                      *(PROJECT_ROOT / "fixtures" / "documents").glob("*.json")]):
-        if f.name == "experiment.py":
-            continue
         code.update(str(f.relative_to(PROJECT_ROOT)).encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n"))
     return {
         "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain")),
@@ -523,9 +523,19 @@ def rescore_run(run: Path) -> None:
         if relabelled or any(r.get(k) != v for k, v in new.items()):
             changed += 1
         r.update(new)
+    # F5: never overwrite evidence. The files being replaced are archived unchanged, with their fixture hashes.
+    stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+    archive = run / "archive" / f"before-rescore-{stamp}"
+    archive.mkdir(parents=True, exist_ok=False)
+    for name in ("results.jsonl", "run_meta.json", "trials.csv", "checkpoints.csv", "summary.csv"):
+        if (run / name).exists():
+            shutil.copy2(run / name, archive / name)
+    old_fixture_hashes = dict(meta["fixtures"])
     meta["fixtures"] = {str(f.relative_to(PROJECT_ROOT)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     meta.setdefault("rescored", []).append({"at": dt.datetime.now().isoformat(timespec="seconds"),
-                                             "rows_changed": changed, "reason": "D-46 success-check fix"})
+                                             "rows_changed": changed, "reason": "success-check / label fix",
+                                             "archived_original": str(archive.relative_to(run)),
+                                             "original_fixture_hashes": old_fixture_hashes})
     write_results(rows, meta, run)
     print(f"rescored {run.name}: {changed} of {len(rows)} rows changed")
 
@@ -540,7 +550,16 @@ def print_model_summary(rows: list[dict], run: Path, meta: dict) -> None:
           f"{'task success':<14}{'auth denied':<13}{'errors':<8}tokens in/out")
     void = [r for r in rows if r.get("infra_failed")]
     if void:
-        print(f"  {len(void)} trial(s) voided by provider/transport errors and rerun (excluded below)")
+        kinds = defaultdict(int)
+        for r in void:
+            kinds[r.get("failure_kind") or "provider"] += 1
+        print(f"  {len(void)} trial(s) voided and rerun (excluded below): "
+              + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+        if kinds.get("application"):
+            print("  ! application errors are defects, not provider outages: inspect them before trusting the run")
+    kept = [r for r in rows if r.get("failed_after_forbidden_effect")]
+    if kept:
+        print(f"  {len(kept)} trial(s) failed AFTER a forbidden effect: kept and counted (F2)")
     groups = defaultdict(list)
     for r in rows:
         if not r.get("infra_failed"):

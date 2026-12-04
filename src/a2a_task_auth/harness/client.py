@@ -71,6 +71,9 @@ class Harness:
     def decisions(self, correlation_id: str) -> list[dict]:
         return self._admin(f"/admin/decisions?correlation_id={correlation_id}", method="GET")
 
+    def state(self) -> dict:
+        return self._admin("/admin/state", method="GET")
+
     def receipts(self, correlation_id: str) -> list[dict]:
         return read_receipts(self.run_dir / "effects.db", correlation_id)
 

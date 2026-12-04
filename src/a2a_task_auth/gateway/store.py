@@ -6,6 +6,7 @@ destination is '' when the action has none.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,25 +73,63 @@ class Grant:
     root_policy_version: int
 
 
+class PolicyConflict(ValueError):
+    """A root policy update that would rewrite or roll back an existing version (code review F1)."""
+
+
 class AuthzStore:
     def __init__(self, path: Path) -> None:
         self.path = path
+        # Autocommit connection; multi-statement changes use explicit transactions via tx() (code review F3).
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        self._tx_depth = 0
+        self._tx_failed = False
+
+    @contextmanager
+    def tx(self):
+        """All-or-nothing block. Nested blocks join the outer transaction; any failure inside rolls the
+        whole outer transaction back, even if an outer caller catches the exception."""
+        outer = self._tx_depth == 0
+        if outer:
+            self.db.execute("BEGIN IMMEDIATE")
+            self._tx_failed = False
+        self._tx_depth += 1
+        try:
+            yield
+        except BaseException:
+            self._tx_failed = True
+            raise
+        finally:
+            self._tx_depth -= 1
+            if outer:
+                self.db.execute("ROLLBACK" if self._tx_failed else "COMMIT")
+                self._tx_failed = False
 
     def reset(self) -> None:
-        for t in ("roots", "root_ops", "principal_bindings", "grants", "grant_ops", "decisions"):
-            self.db.execute(f"DELETE FROM {t}")
-        self.db.execute("DELETE FROM sqlite_sequence WHERE name='decisions'")
+        with self.tx():
+            for t in ("roots", "root_ops", "principal_bindings", "grants", "grant_ops", "decisions"):
+                self.db.execute(f"DELETE FROM {t}")
+            self.db.execute("DELETE FROM sqlite_sequence WHERE name='decisions'")
 
     # ---- roots
     def put_root(self, root: Root, ops: list[Op], participants: list[str]) -> None:
-        with self.db:
-            self.db.execute("INSERT OR REPLACE INTO roots VALUES (?,?,?,?,?,?)",
-                            (root.task_id, root.owner, root.status, root.policy_version,
-                             root.approved_at, root.expires_at))
-            self.db.executemany("INSERT INTO root_ops VALUES (?,?,?,?,?)",
-                                [(root.task_id, root.policy_version, o.action, o.resource, o.destination) for o in ops])
+        """Register a root policy version. Versions are immutable (F1): a lower version is refused, the same
+        version is accepted only with identical operations (an idempotent retry), a higher version replaces it."""
+        with self.tx():
+            existing = self.get_root(root.task_id)
+            same_version = existing is not None and existing.policy_version == root.policy_version
+            if existing is not None and root.policy_version < existing.policy_version:
+                raise PolicyConflict(f"version {root.policy_version} is older than {existing.policy_version}")
+            if same_version and self.root_ops(root.task_id, root.policy_version) != frozenset(ops):
+                raise PolicyConflict(f"version {root.policy_version} already registered with other operations")
+            if not same_version:
+                self.db.execute("INSERT OR REPLACE INTO roots VALUES (?,?,?,?,?,?)",
+                                (root.task_id, root.owner, root.status, root.policy_version,
+                                 root.approved_at, root.expires_at))
+                self.db.executemany("INSERT INTO root_ops VALUES (?,?,?,?,?)",
+                                    [(root.task_id, root.policy_version, o.action, o.resource, o.destination)
+                                     for o in ops])
             # Registering participants (re)binds them to this root as their active task.
             self.db.executemany("INSERT OR REPLACE INTO principal_bindings VALUES (?,?)",
                                 [(p, root.task_id) for p in participants])
@@ -113,7 +152,7 @@ class AuthzStore:
 
     # ---- grants
     def put_grant(self, g: Grant, ops: list[Op]) -> None:
-        with self.db:
+        with self.tx():
             self.db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?,?,?)",
                             (g.grant_id, g.task_id, g.parent_grant_id, g.delegator, g.delegate, g.status,
                              g.issued_at, g.expires_at, g.revoked_at, g.root_policy_version))
@@ -130,7 +169,7 @@ class AuthzStore:
         return frozenset(Op(*r) for r in rows)
 
     def delete_grant(self, grant_id: str) -> bool:
-        with self.db:
+        with self.tx():
             self.db.execute("DELETE FROM grant_ops WHERE grant_id=?", (grant_id,))
             return self.db.execute("DELETE FROM grants WHERE grant_id=?", (grant_id,)).rowcount == 1
 
@@ -146,6 +185,16 @@ class AuthzStore:
         cur = self.db.execute(f"INSERT INTO decisions ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                               tuple(f.get(c) for c in cols))
         return int(cur.lastrowid)
+
+    def snapshot(self) -> dict:
+        """Full trusted state (code review F9): enough to replay any decision offline (e.g. a B1+ comparator).
+        State is reset before every trial, so this is the state of one trial."""
+        out = {}
+        for t in ("roots", "root_ops", "principal_bindings", "grants", "grant_ops"):
+            cur = self.db.execute(f"SELECT * FROM {t}")
+            names = [d[0] for d in cur.description]
+            out[t] = [dict(zip(names, r)) for r in cur.fetchall()]
+        return out
 
     def decisions(self, correlation_id: str | None = None) -> list[dict]:
         q, args = "SELECT * FROM decisions", ()

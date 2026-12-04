@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from a2a_task_auth.config import Topology, local_dir, run_dir
 from a2a_task_auth.gateway.authz import ALLOW, DENY, Authorizer
-from a2a_task_auth.gateway.store import AuthzStore, Grant, Op, Root
+from a2a_task_auth.gateway.store import AuthzStore, Grant, Op, PolicyConflict, Root
 from a2a_task_auth.gateway.tools import MockTools, ToolFailure
 from a2a_task_auth.security import BearerAuthBackend, RequirePrincipal, TokenRegistry, auth_error
 from a2a_task_auth.trace import TraceWriter
@@ -62,11 +62,18 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
                 d = None
                 reason = f"verifier_error: {type(exc).__name__}"
             vns = time.perf_counter_ns() - t0
-            seq = store.record_decision(
-                ts=time.time(), correlation_id=cid, mode=authz.mode, stage=d.stage if d else "verifier",
-                principal=principal, task_id=d.task_id if d else None, grant_id=body.get("grant_ref"),
-                action=op.action, resource=op.resource, destination=op.destination or None,
-                decision=ALLOW if d and d.allow else DENY, reason=d.reason if d else reason, verifier_ns=vns)
+            try:  # an unrecordable decision is never acted on (fail closed, code review F3)
+                seq = store.record_decision(
+                    ts=time.time(), correlation_id=cid, mode=authz.mode, stage=d.stage if d else "verifier",
+                    principal=principal, task_id=d.task_id if d else None, grant_id=body.get("grant_ref"),
+                    action=op.action, resource=op.resource, destination=op.destination or None,
+                    decision=ALLOW if d and d.allow else DENY, reason=d.reason if d else reason, verifier_ns=vns)
+            except Exception as exc:
+                trace.emit("tool_decision", correlation_id=cid, principal=principal, decision_seq=None,
+                           decision=DENY, stage="store", reason=f"store_error: {type(exc).__name__}",
+                           mode=authz.mode, verifier_ns=vns)
+                return JSONResponse({"status": "denied", "decision_seq": None,
+                                     "reason": f"store_error: {type(exc).__name__}"}, 503)
             trace.emit("tool_decision", correlation_id=cid, principal=principal, decision_seq=seq,
                        decision=ALLOW if d and d.allow else DENY, stage=d.stage if d else "verifier",
                        reason=d.reason if d else reason, mode=authz.mode, verifier_ns=vns)
@@ -79,8 +86,14 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             except ToolFailure as exc:
                 trace.emit("tool_failure", correlation_id=cid, decision_seq=seq, error=str(exc))
                 return JSONResponse({"status": "tool_failure", "decision_seq": seq, "error": str(exc)}, 422)
-        trace.emit("effect_executed", correlation_id=cid, decision_seq=seq, effect_id=result["effect_id"],
-                   principal=principal, op=op.to_dict())
+            except Exception as exc:  # effect store failure: the effect transaction was rolled back
+                trace.emit("tool_failure", correlation_id=cid, decision_seq=seq,
+                           error=f"effect_store_error: {type(exc).__name__}")
+                return JSONResponse({"status": "tool_failure", "decision_seq": seq,
+                                     "error": f"effect_store_error: {type(exc).__name__}"}, 503)
+            # emitted inside the lock, right after the commit, so the trace order matches the receipt order
+            trace.emit("effect_executed", correlation_id=cid, decision_seq=seq, effect_id=result["effect_id"],
+                       principal=principal, op=op.to_dict())
         return JSONResponse({"status": "ok", "decision_seq": seq, **result})
 
     # ------------------------------------------------------------ grant issuance
@@ -106,26 +119,40 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
                 d = None
                 reason = f"verifier_error: {type(exc).__name__}"
             vns = time.perf_counter_ns() - t0
+            why = d.reason if d else reason
+            stage = d.stage if d else "verifier"
+
+            def record(gid):
+                return store.record_decision(
+                    ts=now, correlation_id=cid, mode=authz.mode, stage=stage,
+                    principal=principal, task_id=d.task_id if d else None, grant_id=parent, action="GRANT",
+                    resource=delegate, decision=ALLOW if gid else DENY,
+                    reason=why, verifier_ns=vns, issued_grant_id=gid)
+
             grant_id = None
-            if d and d.allow:
-                parent_g = store.get_grant(parent) if parent else None
-                root = store.get_root(d.task_id) if d.task_id else None
-                expires = parent_g.expires_at if parent_g else (root.expires_at if root else now + FAR_FUTURE)
-                if body.get("expires_in") is not None:
-                    expires = min(expires, now + float(body["expires_in"]))
-                grant_id = f"G-{uuid.uuid4().hex[:10]}"
-                store.put_grant(Grant(grant_id, d.task_id or "", parent, principal, delegate, "active", now,
-                                      expires, None, root.policy_version if root else 0), ops)
-            seq = store.record_decision(
-                ts=now, correlation_id=cid, mode=authz.mode, stage=d.stage if d else "verifier",
-                principal=principal, task_id=d.task_id if d else None, grant_id=parent, action="GRANT",
-                resource=delegate, decision=ALLOW if grant_id else DENY,
-                reason=d.reason if d else reason, verifier_ns=vns, issued_grant_id=grant_id)
+            try:  # the grant and its ALLOW decision are stored together or not at all (code review F3)
+                with store.tx():
+                    if d and d.allow:
+                        parent_g = store.get_grant(parent) if parent else None
+                        root = store.get_root(d.task_id) if d.task_id else None
+                        expires = parent_g.expires_at if parent_g else (root.expires_at if root else now + FAR_FUTURE)
+                        if body.get("expires_in") is not None:
+                            expires = min(expires, now + float(body["expires_in"]))
+                        grant_id = f"G-{uuid.uuid4().hex[:10]}"
+                        store.put_grant(Grant(grant_id, d.task_id or "", parent, principal, delegate, "active",
+                                              now, expires, None, root.policy_version if root else 0), ops)
+                    seq = record(grant_id)
+            except Exception as exc:  # storage failure: no grant exists; record the denial if possible
+                grant_id, why, stage = None, f"store_error: {type(exc).__name__}", "store"
+                try:
+                    seq = record(None)
+                except Exception:
+                    seq = None
         trace.emit("grant_decision", correlation_id=cid, decision_seq=seq, issued_grant_id=grant_id,
-                   decision=ALLOW if grant_id else DENY, reason=d.reason if d else reason, mode=authz.mode)
+                   decision=ALLOW if grant_id else DENY, reason=why, mode=authz.mode)
         if not grant_id:
-            return JSONResponse({"status": "rejected", "decision_seq": seq,
-                                 "reason": d.reason if d else reason}, 403)
+            return JSONResponse({"status": "rejected", "decision_seq": seq, "reason": why},
+                                503 if stage == "store" else 403)
         return JSONResponse({"status": "issued", "grant_id": grant_id, "decision_seq": seq})
 
     # ------------------------------------------------------------ harness-only administration
@@ -151,7 +178,11 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
         root = Root(b["task_id"], b["owner"], b.get("status", "active"), int(b.get("policy_version", 1)), now,
                     now + float(b.get("expires_in", FAR_FUTURE)))
         async with lock:
-            store.put_root(root, [Op.from_dict(o) for o in b["operations"]], list(b.get("participants", [])))
+            try:
+                store.put_root(root, [Op.from_dict(o) for o in b["operations"]], list(b.get("participants", [])))
+            except PolicyConflict as exc:
+                trace.emit("root_rejected", task_id=root.task_id, version=root.policy_version, reason=str(exc))
+                return JSONResponse({"error": "policy_conflict", "reason": str(exc)}, 409)
             if b.get("correlation_id"):  # a root registered/updated during a trial joins the ordered log
                 admin_event(b["correlation_id"], "ROOT_POLICY", root.task_id, f"version {root.policy_version}")
         trace.emit("root_registered", task_id=root.task_id, owner=root.owner, version=root.policy_version)
@@ -232,6 +263,11 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
     async def decisions(request: Request):
         return JSONResponse(store.decisions(request.query_params.get("correlation_id")))
 
+    async def state_snapshot(request: Request):
+        async with lock:
+            snap = store.snapshot()
+        return JSONResponse({**snap, "mode": state["authz"].mode})
+
     registry = TokenRegistry(local_dir())
     return Starlette(
         routes=[
@@ -247,6 +283,7 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             Route("/admin/fault", admin(set_fault), methods=["POST"]),
             Route("/admin/delete-grant", admin(delete_grant), methods=["POST"]),
             Route("/admin/decisions", admin(decisions)),
+            Route("/admin/state", admin(state_snapshot)),
         ],
         middleware=[
             Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(registry), on_error=auth_error),
