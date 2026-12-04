@@ -86,3 +86,7 @@ class Harness:
         reply = asyncio.run(send_data(self.topo.agent_url("A"), {**payload, "correlation_id": cid},
                                       token=self._owner_token, ssl_ctx=self.ssl_ctx, correlation_id=cid))
         return cid, reply
+
+    def set_trigger(self, spec: dict) -> dict:
+        """Experiment 2 (S7r/S8r): arm a test-only mid-task event in the gateway (cleared by reset)."""
+        return self._admin("/admin/trigger", spec)

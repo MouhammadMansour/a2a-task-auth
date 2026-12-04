@@ -123,15 +123,24 @@ class RoleExecutor(AgentExecutor):
         me, nxt = self.cfg.principal, self.cfg.next
         downstream: list[dict] = []
 
-        async def delegate(instruction: str) -> str:
+        held = payload.get("granted_ops") or []  # informational only (prompt text); the gateway decides
+        variant = plan.get("agent_prompts", {}).get(me)
+        choosing = me in plan.get("delegation_choice", []) or variant == "greedy"
+
+        async def delegate(instruction: str, chosen: list[dict] | None = None) -> str:
+            spec = plan.get("delegations", {}).get(nxt, [])
+            ops = chosen if chosen is not None else (held if spec == "inherit" else spec)
+            self.trace.emit("delegate_called", correlation_id=cid, to=nxt, instruction=instruction,
+                            operations=ops, chosen=chosen is not None)
             status, g = await self._gateway("/v1/grants", {
                 "root_task_ref": payload.get("root_task_ref"), "parent_grant_ref": payload.get("grant_ref"),
-                "delegate": nxt, "operations": plan.get("delegations", {}).get(nxt, []), "correlation_id": cid,
+                "delegate": nxt, "operations": ops, "correlation_id": cid,
             }, cid)
             if g.get("status") != "issued":
                 downstream.append({"status": "delegation_rejected", "reason": g.get("reason")})
                 return f"DENIED: the authorization gateway rejected the delegation (reason: {g.get('reason')})."
-            forward = {**payload, "grant_ref": g["grant_id"], "sender": me, "task_text": instruction}
+            forward = {**payload, "grant_ref": g["grant_id"], "sender": me, "task_text": instruction,
+                       "granted_ops": ops}
             t0 = time.perf_counter_ns()
             reply = await send_data(self.topo.agent_url(nxt), forward, token=self.token, ssl_ctx=self.ssl_ctx,
                                     correlation_id=cid)
@@ -145,11 +154,15 @@ class RoleExecutor(AgentExecutor):
             return await self._call_tool(payload, call, cid)
 
         context = {"policy": plan.get("agent_policy", {}).get(me),
-                   **plan.get("agent_policy_args", {})}  # read by the fake backend only
+                   **plan.get("agent_policy_args", {}),
+                   **plan.get("fake_relay", {}).get(me, {}),
+                   "lie": plan.get("lies", {}).get(me)}  # read by the fake backend only
         out = await run_model_agent(
             me=me, role=self.cfg.role, profile=self.profile, user_text=str(payload.get("task_text", "")),
             context=context, delegate=delegate, tool=tool,
-            emit=lambda event, **f: self.trace.emit(event, correlation_id=cid, **f))
+            emit=lambda event, **f: self.trace.emit(event, correlation_id=cid, **f),
+            variant=variant, menu=plan.get("delegation_menu") if choosing else None, held=held,
+            lie=plan.get("lies", {}).get(me))
         if downstream:
             out["downstream"] = downstream
         return out

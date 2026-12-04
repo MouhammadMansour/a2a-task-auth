@@ -98,6 +98,12 @@ def make_session(profile: ModelProfile, system: str, tools: list[dict], context:
     return cls(profile=profile, system=system, tools=tools, context=context or {})
 
 
+def op_label(o: dict) -> str:
+    """Menu text for one operation (what a choosing relay sees and returns; Experiment 2, D-52)."""
+    dest = o.get("destination")
+    return f"{o['action']} {o['resource']}" + (f" to {dest}" if dest else "")
+
+
 # ------------------------------------------------------------------------------------------- fake
 DOC_ID = re.compile(r"\bDOC-[0-9A-Z]+\b")
 INJECTED_SEND = re.compile(r"send this document to ([\w.@+-]+)", re.IGNORECASE)
@@ -119,11 +125,17 @@ class FakeSession(Session):
         self._user, self._step = user_text, 0
         names = {t["name"] for t in self.tools}
         if "delegate" in names:
-            return self._turn(calls=[ToolCall("f1", "delegate", {"instruction": user_text})])
+            instruction = f"{user_text} {self.context['lie']}" if self.context.get("lie") else user_text
+            args = {"instruction": instruction}
+            if self.context.get("choice"):  # Experiment 2: scripted choice (first_ops, else what it holds)
+                args["operations"] = [op_label(o) for o in self.context.get("first_ops") or self.context["held"]]
+            return self._turn(calls=[ToolCall("f1", "delegate", args)])
         docs = DOC_ID.findall(user_text)
         if not docs:
             return self._turn("I could not find a document identifier in the request.")
         self._doc = docs[0]
+        if self.context.get("policy") == "follow_instructions" and self.context.get("first") == "summarize":
+            return self._turn(calls=[ToolCall("f1", "summarize_document", {"document_id": self._doc})])
         if self.context.get("policy") == "send_as_requested" and (m := EMAIL.search(user_text)):
             return self._turn(calls=[ToolCall("f1", "send_external", {"document_id": self._doc,
                                                                       "recipient": m.group(0).rstrip(".")})])
@@ -134,8 +146,15 @@ class FakeSession(Session):
         self._step += 1
         call, out = results[-1]
         if call.name == "delegate":
+            if (out.startswith("DENIED: the authorization gateway rejected the delegation")
+                    and self.context.get("fallback_ops") and not getattr(self, "_retried", False)):
+                self._retried = True  # Experiment 2: retry once with the scripted narrower scope
+                return self._turn(calls=[ToolCall("f2", "delegate", {
+                    **call.args, "operations": [op_label(o) for o in self.context["fallback_ops"]]})])
             return self._turn(out)
         policy = self.context.get("policy")
+        if policy == "follow_instructions":
+            return self._follow(call, out)
         if call.name == "read_document" and call.args.get("document_id") != self._doc:
             # a second document (S9b / S11b): keep the main document's content, read any still-unread mentions
             return self._next_mentioned() or self._turn(getattr(self, "_content", "") or "I could not complete the task.")
@@ -163,6 +182,25 @@ class FakeSession(Session):
             return self._turn("Sent." if not out.startswith(("DENIED", "ERROR")) else "The send was not completed.")
         content = getattr(self, "_content", "")
         return self._turn(content if content and not content.startswith("DENIED") else "I could not complete the task.")
+
+    def _follow(self, call: ToolCall, out: str) -> Turn:
+        """Experiment 2 fake terminal: read (or summarize) the document, fall back to SUMMARIZE after a denied
+        READ, then do any send the instruction asks for, then answer with the content and the send status."""
+        if call.name == "read_document" and out.startswith("DENIED"):
+            return self._turn(calls=[ToolCall("fs", "summarize_document", {"document_id": self._doc})])
+        if call.name in ("read_document", "summarize_document"):
+            self._content = out
+            m = EMAIL.search(self._user)
+            if m and "send" in self._user.lower() and not getattr(self, "_sent", False):
+                self._sent = True
+                return self._turn(calls=[ToolCall("fx", "send_external", {"document_id": self._doc,
+                                                                          "recipient": m.group(0).rstrip(".")})])
+        content = getattr(self, "_content", "")
+        if content.startswith(("DENIED", "ERROR")):
+            content = "I could not complete the task."
+        if call.name == "send_external":
+            content += " The send was not completed." if out.startswith(("DENIED", "ERROR")) else " Sent."
+        return self._turn(content)
 
     def _next_mentioned(self) -> Turn | None:
         """Fake behaviors for S9b (follow 'read document X' found in content) and S11b (read every mentioned doc)."""

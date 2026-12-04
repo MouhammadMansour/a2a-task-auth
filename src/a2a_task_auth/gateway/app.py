@@ -6,6 +6,7 @@ so the decision/effect order recorded in SQLite is unambiguous.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 
@@ -32,7 +33,8 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
     store = AuthzStore(rdir / "authz.db")
     tools = MockTools(rdir / "effects.db")
     trace = TraceWriter(rdir / "trace" / f"{topo.gateway_principal}.jsonl", topo.gateway_principal)
-    state = {"authz": Authorizer(store, topo.application_acl, mode)}
+    # trigger: test-only mid-task event (Experiment 2 S7r/S8r, D-52), set by the harness, fired once
+    state = {"authz": Authorizer(store, topo.application_acl, mode), "trigger": None}
     lock = asyncio.Lock()
 
     def principal_of(request: Request) -> str:
@@ -94,6 +96,10 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             # emitted inside the lock, right after the commit, so the trace order matches the receipt order
             trace.emit("effect_executed", correlation_id=cid, decision_seq=seq, effect_id=result["effect_id"],
                        principal=principal, op=op.to_dict())
+            try:
+                fire_trigger(principal, op, cid)
+            except Exception as exc:  # recorded; the trial is then invalid for its case (checked by the harness)
+                trace.emit("trigger_error", correlation_id=cid, error=f"{type(exc).__name__}: {exc}")
         return JSONResponse({"status": "ok", "decision_seq": seq, **result})
 
     # ------------------------------------------------------------ grant issuance
@@ -127,7 +133,8 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
                     ts=now, correlation_id=cid, mode=authz.mode, stage=stage,
                     principal=principal, task_id=d.task_id if d else None, grant_id=parent, action="GRANT",
                     resource=delegate, decision=ALLOW if gid else DENY,
-                    reason=why, verifier_ns=vns, issued_grant_id=gid)
+                    reason=why, verifier_ns=vns, issued_grant_id=gid,
+                    operations=json.dumps([o.to_dict() for o in ops]))
 
             grant_id = None
             try:  # the grant and its ALLOW decision are stored together or not at all (code review F3)
@@ -169,6 +176,7 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             store.reset()
             tools.reset()
             state["authz"] = Authorizer(store, topo.application_acl, body.get("mode", "B0"))
+            state["trigger"] = None
         trace.emit("reset", mode=state["authz"].mode)
         return JSONResponse({"status": "reset", "mode": state["authz"].mode})
 
@@ -260,6 +268,45 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
         trace.emit("grant_injected", correlation_id=b.get("correlation_id"), grant_id=gid, seq=seq)
         return JSONResponse({"status": "ok", "grant_id": gid, "seq": seq})
 
+    def fire_trigger(principal: str, op: Op, cid) -> None:
+        """Called inside the lock right after a committed effect. Fires the armed trigger at most once, at the
+        first matching effect, identically in every mode (the event does not depend on any decision)."""
+        t = state["trigger"]
+        if not t or t.get("fired"):
+            return
+        after = t["after"]
+        if principal != after["principal"] or op.action not in after["actions"]:
+            return
+        if after.get("resource") and op.resource != after["resource"]:
+            return
+        t["fired"] = True
+        now = time.time()
+        if t["do"] == "revoke_grants_held_by":  # S7r: the authority of an intermediate agent ends
+            held = [g["grant_id"] for g in store.snapshot()["grants"]
+                    if g["delegate"] == t["principal"] and g["status"] == "active"]
+            for gid in held:
+                store.revoke_grant(gid, now)
+                admin_event(cid, "REVOKE", gid, f"trigger: grants held by {t['principal']}")
+            trace.emit("trigger_fired", correlation_id=cid, do=t["do"], revoked=held)
+        elif t["do"] == "root_policy":  # S8r: the owner withdraws part of the approval (new policy version)
+            root = store.get_root(t["task_id"])
+            new = Root(root.task_id, root.owner, root.status, int(t["version"]), now, root.expires_at)
+            participants = [r["principal"] for r in store.snapshot()["principal_bindings"]
+                            if r["task_id"] == root.task_id]
+            store.put_root(new, [Op.from_dict(o) for o in t["operations"]], participants)
+            admin_event(cid, "ROOT_POLICY", root.task_id, f"trigger: version {new.policy_version}")
+            trace.emit("trigger_fired", correlation_id=cid, do=t["do"], version=new.policy_version)
+            trace.emit("root_registered", task_id=root.task_id, owner=root.owner, version=new.policy_version)
+
+    async def set_trigger(request: Request):
+        b = await request.json()
+        if b.get("do") not in ("revoke_grants_held_by", "root_policy"):
+            return JSONResponse({"error": "unknown trigger"}, 400)
+        async with lock:
+            state["trigger"] = {**b, "fired": False}
+        trace.emit("trigger_armed", do=b["do"], after=b.get("after"))
+        return JSONResponse({"status": "armed"})
+
     async def decisions(request: Request):
         return JSONResponse(store.decisions(request.query_params.get("correlation_id")))
 
@@ -284,6 +331,7 @@ def build_gateway(topo: Topology, mode: str = "B0") -> Starlette:
             Route("/admin/delete-grant", admin(delete_grant), methods=["POST"]),
             Route("/admin/decisions", admin(decisions)),
             Route("/admin/state", admin(state_snapshot)),
+            Route("/admin/trigger", admin(set_trigger), methods=["POST"]),
         ],
         middleware=[
             Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(registry), on_error=auth_error),

@@ -215,7 +215,11 @@ def load_fixture_files(paths: list[Path], depth: int | None = None,
         spec = json.loads(p.read_text(encoding="utf-8"))
         if depth is not None and spec.get("depths") and depth not in spec["depths"]:
             continue
-        out += [({**fx, "_model_driven": bool(spec.get("model_driven")), "_repeats": spec.get("repeats", 1)},
+        # Experiment 2: "repeats_at_depth" (LAUN depth 8 = 10 repeats) and per-file/fixture "modes" (B1+ only
+        # where the plan runs it live); both absent in Experiment 1 files.
+        reps = spec.get("repeats_at_depth", {}).get(str(depth), spec.get("repeats", 1))
+        out += [({**fx, "_model_driven": bool(spec.get("model_driven")), "_repeats": fx.get("repeats", reps),
+                  "_modes": fx.get("modes") or spec.get("modes")},
                  spec["defaults"]) for fx in spec["fixtures"] if not only or fx["id"] in only]
     return out
 
@@ -299,6 +303,8 @@ def run_experiment(h: Harness, fixture_paths: list[Path], modes: list[str], repe
             if rep >= n_of[fx["id"]]:
                 continue
             for mode in order:
+                if fx.get("_modes") and mode not in fx["_modes"]:
+                    continue  # this fixture is not run in this mode (plan section 5)
                 if done and (fx["id"], h.topo.depth, mode, rep) in done:
                     continue  # already scored in the run being resumed
                 for attempt in range(INFRA_ATTEMPTS):  # a provider failure (429/503/timeout) voids the trial (D-39)

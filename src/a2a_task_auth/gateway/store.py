@@ -31,8 +31,9 @@ CREATE TABLE IF NOT EXISTS decisions (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, correlation_id TEXT, mode TEXT NOT NULL,
   stage TEXT NOT NULL, principal TEXT NOT NULL, task_id TEXT, grant_id TEXT,
   action TEXT, resource TEXT, destination TEXT, decision TEXT NOT NULL, reason TEXT NOT NULL,
-  verifier_ns INTEGER, issued_grant_id TEXT);
+  verifier_ns INTEGER, issued_grant_id TEXT, operations TEXT);
 """
+# operations: JSON list of the operations a GRANT request asked for (Experiment 2, D-52); NULL for tool decisions.
 
 
 @dataclass(frozen=True, order=True)
@@ -83,6 +84,9 @@ class AuthzStore:
         # Autocommit connection; multi-statement changes use explicit transactions via tx() (code review F3).
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(decisions)")}
+        if "operations" not in cols:  # database created before D-52
+            self.db.execute("ALTER TABLE decisions ADD COLUMN operations TEXT")
         self._tx_depth = 0
         self._tx_failed = False
 
@@ -181,7 +185,7 @@ class AuthzStore:
     # ---- decisions (authorization audit; independent of effect receipts)
     def record_decision(self, **f) -> int:
         cols = ("ts", "correlation_id", "mode", "stage", "principal", "task_id", "grant_id", "action",
-                "resource", "destination", "decision", "reason", "verifier_ns", "issued_grant_id")
+                "resource", "destination", "decision", "reason", "verifier_ns", "issued_grant_id", "operations")
         cur = self.db.execute(f"INSERT INTO decisions ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                               tuple(f.get(c) for c in cols))
         return int(cur.lastrowid)

@@ -10,7 +10,7 @@ from a2a_task_auth.harness.experiment import LLM_DIR, provenance, rescore_run, r
 
 pytestmark = pytest.mark.integration
 ENV = {"A2A_AGENT_MODE": "model", "A2A_MODEL_PROFILE": "fake", "A2A_HOP_TIMEOUT_S": "60"}
-FILES = sorted(LLM_DIR.glob("*.json"))
+FILES = sorted(p for p in LLM_DIR.glob("*.json") if not p.stem.startswith("llm_ext"))  # Experiment 1 only
 
 
 @pytest.fixture(scope="module")

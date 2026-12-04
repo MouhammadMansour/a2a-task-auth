@@ -7,6 +7,11 @@ Layering (each mode adds checks; nothing else differs between modes):
   B2  B1 + authenticated, connected, attenuated, current delegation path,
       verified at grant issuance and again at every tool use.
 
+Comparator (Experiment 2, D-51), not part of the B0 < B1 < B2 layering:
+  B1+ B0 + the caller's OWN grant only: held by the caller, in the caller's bound task, active, not revoked,
+      not expired, covers the operation. At issuance the delegator must hold the direct parent (same checks)
+      and the child may not exceed it. No root-policy lookup, no ancestor walk ("check the token you are shown").
+
 Ablations (B2 with exactly one component disabled, at issuance AND use; everything else retained):
   B2-no_parent      no parent validation: no attenuation (per edge and at issuance) and no delegator continuity
   B2-no_identity    no identity binding: terminal holder / issuing delegator need not be the authenticated caller
@@ -27,7 +32,7 @@ from dataclasses import dataclass
 from a2a_task_auth.gateway.store import AuthzStore, Grant, Op, Root
 
 ABLATIONS = ("no_parent", "no_identity", "no_revocation")
-IMPLEMENTED_MODES = ("B0", "B1", "B2", *(f"B2-{a}" for a in ABLATIONS))
+IMPLEMENTED_MODES = ("B0", "B1", "B1+", "B2", *(f"B2-{a}" for a in ABLATIONS))
 FAULTS = ("policy_store_unreadable", "chain_verifier_unavailable")
 MAX_PATH_LENGTH = 64  # guard against malformed (cyclic/huge) parent chains
 
@@ -154,6 +159,29 @@ class Authorizer:
             parent_ops, expected_delegator = ops, g.delegate
         return None, parent_ops
 
+    # ------------------------------------------------------------------ B1+ local grant check (D-51)
+    def _own_grant(self, grant_id: str | None, holder: str, now: float) -> tuple[Decision | None, frozenset[Op]]:
+        """The presented grant alone: no root policy, no parent or ancestors."""
+        if self.fault == "policy_store_unreadable":
+            raise sqlite3.OperationalError("trusted policy store unreadable (injected fault)")
+        bound = self.store.bound_root(holder)
+        if bound is None:
+            return _deny("local_grant", "no_bound_root_task"), frozenset()
+        if not grant_id:
+            return _deny("local_grant", "missing_grant_ref", bound), frozenset()
+        g = self.store.get_grant(grant_id)
+        if g is None:
+            return _deny("local_grant", "unknown_grant", bound), frozenset()
+        if g.delegate != holder:
+            return _deny("local_grant", f"grant_principal_mismatch (held by {g.delegate})", bound), frozenset()
+        if g.task_id != bound:
+            return _deny("local_grant", f"grant_task_mismatch {g.grant_id}", bound), frozenset()
+        if g.status != "active" or g.revoked_at is not None:
+            return _deny("local_grant", f"grant_revoked {g.grant_id}", bound), frozenset()
+        if not (g.issued_at <= now < g.expires_at):
+            return _deny("local_grant", f"grant_expired {g.grant_id}", bound), frozenset()
+        return None, self.store.grant_ops(g.grant_id)
+
     # ------------------------------------------------------------------ entry points
     def authorize_tool(self, *, principal: str, root_task_ref: str | None, grant_ref: str | None,
                        op: Op, now: float) -> Decision:
@@ -161,6 +189,13 @@ class Authorizer:
             return d
         if self.base == "B0":
             return Decision(True, "application_acl", "application permission present", root_task_ref)
+        if self.base == "B1+":
+            d, held = self._own_grant(grant_ref, principal, now)
+            if d is not None:
+                return d
+            if op not in held:
+                return _deny("local_grant", f"op_not_in_grant {_fmt([op])}", self.store.bound_root(principal))
+            return Decision(True, "local_grant", "caller's own grant permits operation", self.store.bound_root(principal))
         d, root = self._root_context(principal, root_task_ref, now)
         if d is not None:
             return d
@@ -182,6 +217,14 @@ class Authorizer:
         if self.base in ("B0", "B1"):
             return Decision(True, "application_acl",
                             f"{self.mode} records delegation without grant validation", root_task_ref)
+        if self.base == "B1+":
+            d, held = self._own_grant(parent_ref, principal, now)  # delegator holds the direct parent
+            if d is not None:
+                return d
+            expansion = [o for o in ops if o not in held]
+            if expansion:
+                return _deny("local_grant", f"attempted_expansion {_fmt(expansion)}", self.store.bound_root(principal))
+            return Decision(True, "local_grant", "child grant within the direct parent", self.store.bound_root(principal))
         d, root = self._root_context(principal, root_task_ref, now)
         if d is not None:
             return d
