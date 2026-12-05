@@ -123,7 +123,8 @@ DelegateGuard, AID-Guard, AgentCap, Bounded Agents, SentinelAgent, Macaroons, Bi
 (RFC 8693), IETF attenuating-agent-tokens and WIMSE delegation-chain drafts, A2ASecBench (attack taxonomy).
 Each cell checked against the paper itself; papers not verified are marked as such.
 **Citation rule (researcher, 2026-12-04):** the formal comparison uses peer-reviewed papers and standards (A2ASecBench
-ICLR 2026, AgentDojo NeurIPS 2024, Multi-CaMeL NeurIPS 2026, Macaroons NDSS 2014, RFC 8693) plus the references
+ICLR 2026, AgentDojo NeurIPS 2024, Multi-CaMeL NeurIPS 2026 [correction 2026-12-06: arXiv marks it a preprint,
+so it is design context only; see `docs/feature_matrix.md`], Macaroons NDSS 2014, RFC 8693) plus the references
 already in the methodology (Progent, CaMeL, TAMAS, AgentLeak, MCP-Secure), kept as before. **New preprints**
 (DelegateGuard, AID-Guard, AgentCap, Bounded Agents, SentinelAgent, IETF drafts) are read for ideas only and are not
 used as comparison rows or evidence. Claim: **an A2A application and
