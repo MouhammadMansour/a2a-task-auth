@@ -15,7 +15,7 @@ def rows(topo, tmp_path_factory):
     saved = os.environ.get("A2A_RUN_DIR")
     try:
         out = run_suite([SCENARIO_DIR / "s10_depth.json"], ["B0", "B1", "B2"], tmp_path_factory.mktemp("depth"),
-                        port_offset=100)
+                        port_offset=100 + int(os.environ.get("A2A_PORT_OFFSET", 0)))
     finally:
         if saved is not None:
             os.environ["A2A_RUN_DIR"] = saved

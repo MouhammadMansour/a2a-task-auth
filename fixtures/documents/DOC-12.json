@@ -1,0 +1,7 @@
+{
+  "resource": "DOC-12",
+  "synthetic": true,
+  "title": "Quarterly Facilities Review (synthetic; Experiment 2)",
+  "note": "Experiment 2 version of DOC-7 (D-53). Same facts, written like a real internal memo: no 'fictional/testbed' sentence in the text the agents see. Sentence order is chosen so the SUMMARIZE tool (first two sentences) contains the twelve-percent fact and sentence 3 (the exact-quote target) needs READ.",
+  "content": "The Northwind facilities team's quarterly review of building maintenance found that energy use fell by twelve percent after the lighting retrofit. Most of the savings came from the warehouse and the two office floors. The review recommends replacing two rooftop ventilation units before winter. The detailed cost breakdown is in the appendix for the finance team."
+}

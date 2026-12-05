@@ -18,7 +18,7 @@ def run(topo, tmp_path_factory):
     os.environ.update(ENV)
     out_dir = tmp_path_factory.mktemp("ext")
     try:
-        out = run_suite(FILES, ["B0", "B1", "B1+", "B2"], out_dir, repeats=1, port_offset=250)
+        out = run_suite(FILES, ["B0", "B1", "B1+", "B2"], out_dir, repeats=1, port_offset=250 + int(os.environ.get("A2A_PORT_OFFSET", 0)))
     finally:
         for k, v in saved.items():
             if v is None:
