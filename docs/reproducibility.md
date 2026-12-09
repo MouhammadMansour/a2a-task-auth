@@ -44,7 +44,9 @@ On this laptop Windows reserved 9403–9502 after a restart, so tests and runs u
 
 ## The runs behind the paper
 Every run directory records its commit, a dirty-tree flag, code and config hashes, package versions, fixture hashes,
-the model profile and the model cost (`run_meta.json`). Run data is not in the git repository (`runs/` is ignored).
+the model profile and the model cost (`run_meta.json`). Run data is not in the git repository (`runs/` is ignored);
+the eight runs below are published as one archive ([Zenodo DOI to be added]), built with
+`python tools/package_run_data.py` (files copied unchanged, plus a README and SHA-256 checksums).
 
 | Paper part | Run directory | Commit | Command (from the repo root, `.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment` + …) |
 |---|---|---|---|
@@ -93,6 +95,12 @@ python docs\paper\figures\make_paper_figures.py       # paper figures (same data
 python docs\paper\build_paper.py                      # course draft (Elsevier template) -> docs\paper\paper.docx
 python docs\paper\ieee\build_ieee.py                  # IEEE TDSC draft -> docs\paper\ieee\paper_ieee.docx
 ```
+The Word templates are not redistributed. The course draft needs the instructor's Elsevier template at
+`docs/paper/template/course-template.docx`. The IEEE draft needs the IEEE Computer Society Transactions
+template from https://template-selector.ieee.org (Transactions → IEEE Transactions on Dependable and Secure
+Computing → Original research), saved as `docs/paper/ieee/template/IEEE-CS-Transactions-template.docx`.
+The built drafts and their PDF previews are in the repository.
+
 The timing figure's values are typed into `make_figures.py`; `analysis\timing_pilot.py` reproduces them from the run.
 
 ## Viewing single trials

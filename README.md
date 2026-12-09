@@ -74,3 +74,12 @@ Model runs need an API key (Gemini) or a local Ollama server (Qwen3 8B) and cost
 - `docs/architecture.md`, `docs/threat_model.md`: how the testbed works and what it trusts
 - `docs/decisions.md`: every design decision (D-01 to D-54), with dates and reasons
 - `docs/implementation_status.md`: what was built and run, in order
+- `docs/archive/`: reviews, superseded plans, pilot reports and presentation drafts (process record only)
+
+## Run data
+The raw output of the eight runs behind the paper (traces, decisions, receipts; about 17 MB zipped) is published
+separately as a data archive: [Zenodo DOI to be added]. Unzip it into `runs/` to rerun the analysis scripts.
+`tools/package_run_data.py` builds that archive from a local `runs/` folder.
+
+## License
+Code: MIT (see `LICENSE`). Run data: CC BY 4.0.

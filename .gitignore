@@ -7,3 +7,7 @@ __pycache__/
 .local/
 runs/
 .env
+# Local instructions for the AI coding assistant (kept on the researcher's machine, not published)
+CLAUDE.md
+# Run-data package for Zenodo (built by tools/package_run_data.py)
+dist/

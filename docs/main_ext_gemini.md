@@ -54,7 +54,7 @@
   - The relays are prompted to be greedy or to lie: this measures what the check does when a relay misbehaves, not
     how often a relay misbehaves on its own.
   - n = 20 (10 for NEG and depth 8), so a 0/20 rate is still compatible with up to 14%.
-- **Qualifications added after the final peer review** (`docs/final_review/`; wording only, no result changed):
+- **Qualifications added after the final peer review** (`docs/archive/reviews/final_review/`; wording only, no result changed):
   - S7r/S8r cells are deterministic once C attempts the send (20/20 attempts): they confirm the decision logic with
     real agents in the loop. Their intervals describe only the attempt rate, not an independent security effect
     (D-33).
