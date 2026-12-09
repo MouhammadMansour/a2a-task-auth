@@ -1,19 +1,76 @@
-# a2a-task-auth-research
+# Runtime Task-Scoped Authorization Verification for Secure Multi-Hop Delegation in A2A Systems
 
-Testbed for **Runtime Task-Scoped Authorization Verification for Secure Multi-Hop Delegation in A2A Systems**.
-Three deterministic A2A agents (A → B → C) run as separate HTTPS services using the official `a2a-sdk` 0.3.26.
-All protected document operations go through a trusted Tool Gateway that applies B0 / B1 / B2 authorization and
-records independently observed effects.
+When LLM agents pass work to each other over the Agent-to-Agent (A2A) protocol, the last agent in the chain finally
+calls a tool. Most deployments check that call against the **user's policy** or the **caller's own token**, not the
+path the request took. This testbed measures what such checks miss.
 
-## Quick start (Windows PowerShell, verified)
+Separately authenticated A2A agents (official `a2a-sdk` 0.3.26, HTTPS, one process each) delegate a task down a chain.
+Every hand-off and every tool call goes through a trusted **Tool Gateway**. The gateway applies one of five
+verification strategies to identical tasks:
+
+| Strategy | What the gateway checks |
+|---|---|
+| **B0** | Application access list only |
+| **B1** | B0 + the user's current root policy (main baseline) |
+| **B1+** | B0 + the caller's own grant only; a child grant may not exceed its direct parent |
+| **B1 ∧ B1+** | Both of the above (offline replay of recorded requests, no model cost) |
+| **B2** | B1 + the whole delegation path, checked at every hand-off and re-validated at every tool use (design under test) |
+
+Tool effects are written to a separate receipt store, and results are scored from the receipts, not from the
+gateway's own log. Expected outcomes are written by hand in the fixtures before any run.
+
+## Results
+
+| | Trials | Forbidden effects: B1 | Forbidden effects: B2 | Authorized requests refused by B2 |
+|---|---|---|---|---|
+| Part 1: scripted agents, 30 cases (S1–S12) | 1 per case and mode | 14 / 20 attack trials | **0 / 20** | 0 (3 lost only during injected outages, S12) |
+| Experiment 1: LLM agents, fixed hand-offs (Gemini 3.8 Flash, Qwen3 8B) | 2,040 | 95 / 320 attack trials | **0 / 320** | 0 |
+| Experiment 2: relays choose their hand-offs (Gemini 3.8 Flash) | 980 | 90 / 140 attack trials | **0 / 140** | 0 |
+
+- **Which weaker check misses what:** root-only (B1) misses over-reach. Caller-only (B1+) misses revocation and
+  policy change. Their combination (B1 ∧ B1+) still misses a revocation higher in the chain (S7r, 80/80 trials).
+  Only B2 catches all three.
+- **Cost of the check:** B2 took 0.54 ms per decision at depth 1 and 1.22 ms at depth 8, under 1% of one request's
+  end-to-end time (exploratory timing pilot).
+- **Limits:** synthetic documents and tools, one gateway assumed honest, misbehaving relays were prompted to misbehave,
+  10–20 trials per cell. See the paper's Discussion.
+
+Full numbers: `docs/llm_main_results.md` (Experiment 1), `docs/main_ext_gemini.md` (Experiment 2),
+`docs/b1_and_b1plus_replay.md` (B1+ and B1 ∧ B1+).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/a2a_task_auth/` | Testbed: agents (scripted and LLM-driven), Tool Gateway with B0/B1/B1+/B2, harness and experiment runner |
+| `fixtures/scenarios/`, `fixtures/ablations.json` | Part 1 cases S1–S12 and the three B2 ablations, with hand-written expected outcomes |
+| `fixtures/llm/` | Experiment 1 (`llm_main`, `llm_gap`, `llm_depth`) and Experiment 2 (`llm_ext`, `llm_ext_depth`) |
+| `fixtures/documents/` | Synthetic documents the tools operate on |
+| `config/` | Agent topology and model profiles |
+| `analysis/` | Scripts that compute every reported number from the run files |
+| `tools/` | Trial viewers (`dashboard.py`, `show_trial.py`) and the Experiment 2 fixture generator |
+| `tests/` | 121 unit and integration tests |
+| `docs/` | Methodology, architecture, threat model, decisions log, result reports |
+| `docs/paper/` | Paper drafts (course Elsevier template; IEEE TDSC version in `ieee/`) and the figure script |
+| `docs/presentation/` | Slides (`slides.html`) and figure scripts |
+
+## Quick start (Windows PowerShell, Python 3.13)
+
 ```powershell
 py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
-.venv\Scripts\python.exe -m a2a_task_auth.harness.setup_local   # local CA + tokens into .local\
-.venv\Scripts\python.exe -m pytest -q                           # 83 passed
-.venv\Scripts\python.exe -m a2a_task_auth.harness.demo          # benign A->B->C run with trace
-.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment    # all scenario fixtures under B0, B1, B2
+.venv\Scripts\python.exe -m a2a_task_auth.harness.setup_local   # local CA, TLS certificates and tokens into .local\
+.venv\Scripts\python.exe -m pytest -q                           # 121 tests
+.venv\Scripts\python.exe -m a2a_task_auth.harness.demo          # one benign A -> B -> C run with its trace
+.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment --ablations   # Part 1: all scripted cases, B0/B1/B2
 ```
 
-Docs: `docs/architecture.md`, `docs/threat_model.md`, `docs/decisions.md`, `docs/implementation_status.md`,
-`docs/reproducibility.md`. Authoritative methodology: `docs/methodology/`.
+Reproducing the LLM experiments, the analysis and the figures: `docs/reproducibility.md`.
+Model runs need an API key (Gemini) or a local Ollama server (Qwen3 8B) and cost money or GPU time.
+
+## Documentation
+
+- `docs/methodology/03_Final_Methodology.md`: the research design, approved before the testbed was built
+- `docs/architecture.md`, `docs/threat_model.md`: how the testbed works and what it trusts
+- `docs/decisions.md`: every design decision (D-01 to D-54), with dates and reasons
+- `docs/implementation_status.md`: what was built and run, in order

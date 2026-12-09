@@ -1,12 +1,16 @@
 # Reproducibility
 
+How to rebuild the testbed, rerun each experiment, and regenerate every number, table and figure in the paper.
+
 ## Tested environment
 - Windows 11 Home 10.0.26300, PowerShell, Git 2.47.1, OpenSSL 3.2.3
-- Python 3.13.0 (`py -3.13`)
+- Python 3.13.0 (`py -3.13`) for the testbed and analysis (`.venv`)
 - Packages (exact): a2a-sdk 0.3.26, starlette 0.48.0, sse-starlette 2.4.1, uvicorn 0.54.0, httpx 0.28.1,
   httpx-sse 0.4.3, pydantic 2.14.4, PyYAML 6.0.4, cryptography 50.0.2, pytest 9.2.0 (fastapi 0.163.2 and
   protobuf 7.36.2 arrive transitively)
 - A2A protocol 0.3.0, JSON-RPC binding
+- Figures and paper builds: a separate Python 3.13 with matplotlib 3.9.3 and Pillow 11.0.0 (not in `.venv`);
+  PDF previews of the paper are exported with Microsoft Word.
 
 ## Upstream references
 | Source | Revision | License | Use |
@@ -19,13 +23,79 @@
 py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
-.venv\Scripts\python.exe -m a2a_task_auth.harness.setup_local
+.venv\Scripts\python.exe -m a2a_task_auth.harness.setup_local     # local CA, TLS certs, bearer tokens -> .local\
+.venv\Scripts\python.exe -m pytest -q                             # 121 tests
+.venv\Scripts\python.exe -m a2a_task_auth.harness.demo            # one benign run; output in runs\demo-<time>\
 ```
-
-## Run
-```powershell
-.venv\Scripts\python.exe -m pytest -q
-.venv\Scripts\python.exe -m a2a_task_auth.harness.demo
-```
-Demo output lands in `runs\demo-<timestamp>\` (trace JSONL, authz.db, effects.db, process logs).
 Regenerate secrets with `setup_local --force`.
+
+**Ports.** Services use 9400–9409 (experiments), 9500–9509 (depth test) and 9600–9609 (model pipeline test).
+On this laptop Windows reserved 9403–9502 after a restart, so tests and runs used an offset:
+`$env:A2A_PORT_OFFSET="1000"` for tests, `--port-offset 1000` for runs.
+
+## Model access (LLM experiments only)
+- **Gemini 3.8 Flash** (profile `gemini-3-8-flash`): a paid Gemini API key in `.env` as `GEMINI_API_KEY`
+  (copy `.env.example`). Prices for the cost meter are in `config/models.yaml`.
+- **Qwen3 8B** (profile `local-qwen3-8b`): Ollama 0.40.19 serving `qwen3:8b` (model ID `500a1f067a9f`) at
+  `127.0.0.1:11434`. The reported run used a rented RunPod RTX 4090 reached through an SSH tunnel to that address
+  (D-45); a laptop CPU also works but takes about 60 h.
+- Every model gets the same request shape: no temperature, seed or thinking settings (D-41).
+- The `fake` profile is a scripted stand-in with no network and no cost; the tests use it.
+
+## The runs behind the paper
+Every run directory records its commit, a dirty-tree flag, code and config hashes, package versions, fixture hashes,
+the model profile and the model cost (`run_meta.json`). Run data is not in the git repository (`runs/` is ignored).
+
+| Paper part | Run directory | Commit | Command (from the repo root, `.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment` + …) |
+|---|---|---|---|
+| Part 1: scripted cases S1–S12 and the three B2 ablations (Table V) | `exp-20261201T180347` | `3df1ba7` | `--ablations` |
+| Exploratory timing pilot (Table VIII, Fig. 7) | `exp-20261201T180622` | `3df1ba7` | `--fixtures fixtures/scenarios/s10_depth.json --repeats 10` |
+| Part 1 under B1+, run live | `exp-20261204T212954` | `679d8e1` (uncommitted changes present) | `--modes B1 B1+ B2` |
+| Experiment 1 pilot, Gemini (exploratory; not counted) | `exp-20261202T021428` | `54f9bf7` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_depth.json` |
+| Experiment 1, Gemini 3.8 Flash (Table VI, Fig. 3) | `exp-20261202T042134` | `d55a457` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_gap.json fixtures/llm/llm_depth.json --budget-usd 4.6` |
+| Experiment 1, Qwen3 8B (Table VI, Fig. 4) | `exp-20261202T050812` | `88acf6c` | same fixtures, `--model-profile local-qwen3-8b --hop-timeout 3600` |
+| Experiment 2 pilot, Gemini (exploratory; not counted) | `exp-20261204T213602` | `5bc8025` | `--agents model --model-profile gemini-3-8-flash --modes B0 B1 B1+ B2 --fixtures fixtures/llm/llm_ext.json fixtures/llm/llm_ext_depth.json` |
+| Experiment 2, Gemini 3.8 Flash (Table VII, Figs. 5–6) | `exp-20261205T022709` | `f365cae` (tag `model-phase-v2`) | same as the pilot, plus `--budget-usd 8 --pause-daily 02:55-03:06` |
+
+Notes:
+- `config/models.yaml` and `src/a2a_task_auth/agents/model_agent.py` are hashed byte for byte into each run's
+  `config_hashes`, comments included. Leave them unchanged, so a rerun can be checked against the recorded hashes.
+- The Experiment 1 runs were frozen at tag `model-phase-v1` (`88acf6c`). The Gemini run started one commit later,
+  but that commit changed documentation only: both runs record the same code hash (`eaa98bb64a5f`).
+- Each main run started with a pilot of its first repetitions (`--stop-after-repeat 5`) and was finished with
+  `--resume runs\<dir>` under the same settings; `--resume` refuses to continue if the code, configuration or
+  documents changed.
+- Experiment 1's 55 voided Gemini trials (provider errors and one overlap with another run's gateway) stay in
+  `results.jsonl` and are excluded by the analysis; Experiment 2 had none.
+- The fixture-file defaults changed as Experiment 2 was added, so always pass `--fixtures` explicitly.
+- `fixtures/llm/llm_ext.json` and `llm_ext_depth.json` are generated by `tools/make_ext_fixtures.py`, where their
+  expected outcomes are written by hand (`python tools/make_ext_fixtures.py .`).
+
+## Regenerating the numbers ($0, reads run files only)
+Run from the repo root with `.venv\Scripts\python.exe` (set `$env:PYTHONIOENCODING="utf-8"` in PowerShell).
+
+| Output | Command |
+|---|---|
+| Table V (Part 1) | printed by the runner at the end of the run; also `runs\exp-20261201T180347\summary.csv` and `ablations.csv` |
+| Table VI, Experiment 1 report (`docs/llm_main_results.md`) | `analysis\llm_main_analysis.py` |
+| Table VII, Experiment 2 report | `analysis\llm_ext_analysis.py runs\exp-20261205T022709` |
+| B1+ replay, validated against live B1+ (80/80) | `analysis\b1plus_replay.py runs\exp-20261205T022709 --validate` |
+| B1+ replay of Experiment 1 (`docs/b1plus_replay_exp1.md`) | `analysis\b1plus_replay.py runs\exp-20261202T042134 runs\exp-20261202T050812` |
+| B1 ∧ B1+ in Experiment 2 (`docs/b1_and_b1plus_replay.md`) | `analysis\b1_and_b1plus_replay.py runs\exp-20261205T022709` |
+| B1 ∧ B1+ in Part 1 (3 of 20 missed) | from `runs\exp-20261204T212954\trials.csv`: the attack trials with a forbidden effect under both B1 and B1+ |
+| Table VIII and the Fig. 7 percentages | `analysis\timing_pilot.py runs\exp-20261201T180622` |
+
+## Figures and paper
+With the Python that has matplotlib (not `.venv`):
+```powershell
+python docs\presentation\figures\make_figures.py      # slide figures, computed from runs\
+python docs\paper\figures\make_paper_figures.py       # paper figures (same data, no slide titles)
+python docs\paper\build_paper.py                      # course draft (Elsevier template) -> docs\paper\paper.docx
+python docs\paper\ieee\build_ieee.py                  # IEEE TDSC draft -> docs\paper\ieee\paper_ieee.docx
+```
+The timing figure's values are typed into `make_figures.py`; `analysis\timing_pilot.py` reproduces them from the run.
+
+## Viewing single trials
+- `.venv\Scripts\python.exe tools\dashboard.py --port 8765`, then open http://localhost:8765 (browser view of any run).
+- `.venv\Scripts\python.exe tools\show_trial.py runs\<dir>` lists the trials; add `<fixture prefix> <mode> <repeat>`
+  (for example `S3l_lie B1 0`) or a correlation id to print one trial as a conversation (terminal view).

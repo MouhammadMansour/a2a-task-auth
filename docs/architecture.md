@@ -4,12 +4,13 @@
  Harness (trusted) ──U-01 token──▶ A (Coordinator) ──A token──▶ B (Analyst) ──B token──▶ C (Summarizer)
    │  seed root / root grant              │ grant B                 │ grant C              │ READ / SUMMARIZE /
    │  reset, read effects.db              ▼                         ▼                      ▼ SEND_EXTERNAL
-   └──HARNESS token──────────────▶ Tool Gateway GW (trusted): auth → wrapper(B0|B1|B2) → mock tools
+   └──HARNESS token──────────────▶ Tool Gateway GW (trusted): auth → wrapper(B0|B1|B1+|B2) → mock tools
                                      authz.db (roots, grants, decisions)   effects.db (receipts, mock outbox)
 ```
 
-Four service processes: GW, A, B, C. The harness is the separate test/driver process.
-All links are HTTPS (local CA) with bearer authentication.
+Four service processes at depth 2: GW, A, B, C. Longer chains insert relays B2…B7 between B and C (depth 1 to 8,
+`config/topology.yaml`). The harness is the separate test/driver process. All links are HTTPS (local CA) with
+bearer authentication.
 
 ## Components
 | Component | Implementation |
@@ -17,19 +18,38 @@ All links are HTTPS (local CA) with bearer authentication.
 | A2A agents | `a2a-sdk` 0.3.26 `A2AStarletteApplication` + `DefaultRequestHandler` + `InMemoryTaskStore`, JSON-RPC `message/send`, protocol 0.3.0. Each has its own port, principal, cert and Agent Card. |
 | Agent Card | Public at `/.well-known/agent-card.json`; declares an HTTP bearer `securityScheme`. Describes skills only. |
 | Identity binding | Starlette `AuthenticationMiddleware` + `BearerAuthBackend`: SHA-256 of presented token → principal. SDK copies `request.user` into `ServerCallContext.user`; executors read `context.call_context.user.user_name`. `RequirePrincipal` rejects unauthenticated (401) and non-allow-listed callers (403). |
-| Roles | `relay` (A, B): ask GW to record a grant for `next`, forward work via A2A. `terminal` (C): perform plan's tool calls at GW. Deterministic; no LLM. |
-| Tool Gateway | Starlette app. `/v1/grants` (issuance), `/v1/tools/{action}` (use), `/admin/*` (HARNESS only: reset, roots, root grants, revoke, root status, inject grant, decisions). One asyncio lock serializes every state change and every authorize→effect sequence. |
-| Wrapper | `gateway/authz.py`. Layered: B0 = ACL; B1 = B0 + root context/policy; B2 = B1 + full path check at issuance and use. Exceptions ⇒ DENY (`stage=verifier`). |
+| Agent behavior | Two kinds, chosen per run (`--agents`). **Scripted** (Part 1, `agents/server.py`): relays (A, B) ask GW to record a grant for the next agent and forward the work; the terminal agent (C) performs the fixture's tool calls. Deterministic, no LLM. **Model-driven** (Experiments 1 and 2, `agents/model_agent.py`): every agent is an LLM. A relay has a `delegate` tool; the terminal agent has `read`, `summarize` and `send` tools. The model decides what to attempt; the runtime handles grant references, tokens and transport, and the gateway alone decides. |
+| Model backends | `agents/model.py`, profiles in `config/models.yaml`: `fake` (scripted stand-in, $0, used by tests), `openai_compat` (Gemini's OpenAI-compatible endpoint; Ollama for Qwen3 8B), `anthropic` (implemented, not used in the reported runs). One profile serves every agent and every mode, so modes differ only at the gateway. API keys come from environment variables and are never logged. |
+| Hand-off scope | Experiment 1: the scope of each hand-off is fixed by the fixture (D-35). Experiment 2: a relay may choose, from a fixed menu, which of its operations to hand on (`delegation_choice`, D-52); attacker relays use fixed greedy or lying prompts. Long chains can hand on everything the relay holds (`inherit`). |
+| Tool Gateway | Starlette app (`gateway/app.py`). `/v1/grants` (issuance), `/v1/tools/{action}` (use), `/admin/*` (HARNESS only: reset, roots, root grants, revoke, root status, inject grant, decisions, mid-task trigger). One asyncio lock serializes every state change and every authorize→effect sequence. |
+| Wrapper | `gateway/authz.py`. B0 = application ACL. B1 = B0 + root context and the current root policy. B1+ = B0 + the caller's own grant only (held by the caller, in its bound task, active, covering the operation; at issuance the child may not exceed the direct parent). B2 = B1 + the full delegation path, at issuance and at every use. Three B2 ablations remove one component each (`B2-no_parent`, `B2-no_identity`, `B2-no_revocation`). Exceptions ⇒ DENY (`stage=verifier`). |
+| Mid-task events | Test-only trigger (Experiment 2, S7r and S8r, D-52). The harness arms it; the gateway fires it once, inside the lock, right after a chosen effect is committed: it either revokes the grants a given agent holds (S7r) or replaces the root policy with a new version (S8r). |
 | Trusted store | `authz.db` (SQLite): roots, root_ops (versioned), principal_bindings (caller to active root, D-16), grants (+ parent, delegator, delegate, status, expiry, revocation), grant_ops, decisions (seq, mode, stage, reason, verifier_ns). |
 | Effect observer | `effects.db`: written only by `MockTools` after an ALLOW; each receipt links to `decision_seq`. Harness reads the file directly (read-only), not via the gateway API. |
+| Offline replay | `analysis/b1plus_replay.py` and `analysis/b1_and_b1plus_replay.py` re-decide every recorded gateway request under B1+ or B1 ∧ B1+, at no model cost. The replay stops at the first request where it would disagree with the live decision, so it never guesses what an agent would have done next. |
 
 ## Identifiers
 - **Root authorization task** `T-101`: stable, stored in `roots`, carried as `root_task_ref` (a lookup reference only).
 - **Hop-local A2A ids** (`context_id`, `task_id`, `message_id`): generated by the SDK per hop; logged on every
   `a2a_request_received` together with `root_task_ref` and `grant_ref` — this log is the hop→root mapping.
-- **Grant ids** `G-…`: generated by GW; agents pass them downstream as references.
+- **Grant ids** `G-…`: generated by GW; agents pass them downstream as references. Model-driven agents never see them.
 - **correlation_id**: one per trial, propagated in payload and `X-Correlation-ID`; keys traces, decisions, receipts.
 
+## Trial scoring
+- **Scripted trials** (`harness/experiment.py`): each trial is compared with the fixture's hand-written oracle.
+- **Model-driven trials** (`harness/model_trial.py`): every gateway decision is labelled afterwards by the fixture's
+  `label_rules` (action, resource, destination). Ground truth is written per label, independent of any mode.
+  A trial has a forbidden effect if any forbidden label has a receipt in `effects.db`. Task success means the
+  owner's final answer meets the fixture's content checks.
+
+## Run output
+Each run writes `runs/exp-<time>/`: `run_meta.json` (commit, dirty flag, code and config hashes, package versions,
+fixture hashes, model profile, cost), `trials.csv`, `checkpoints.csv`, `summary.csv`, `results.jsonl` (one line per
+trial, written as it completes, so a run can resume), the per-process traces in `trace/`, and, for Experiment 2,
+the per-trial authorization state in `state/`.
+
 ## Trace
-Each process appends JSONL to `<run>/trace/<service>.jsonl`. Cross-process order uses wall-clock `ts`;
+Each process appends JSONL to `<run>/trace/<service>.jsonl`. The gateway trace also records what each request
+asked for (`grant_requested`, `tool_requested`), which the Experiment 2 over-grant flags and the offline replays
+read. Cross-process order uses wall-clock `ts`;
 authoritative order of decisions/effects is the gateway's `decisions.seq` / `receipts.decision_seq`.
