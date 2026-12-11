@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Mansour
     given-names: Mouhammad
+    affiliation: "Computer Science Department, Lebanese American University (LAU), Beirut, Lebanon"
 license: MIT
 repository-code: "https://github.com/MouhammadMansour/a2a-task-auth"
 version: "1.0"
