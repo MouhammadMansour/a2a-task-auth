@@ -31,7 +31,7 @@ RUNS = [
 
 README = """# Run data: Runtime Task-Scoped Authorization Verification for Secure Multi-Hop Delegation in A2A Systems
 
-Version {version}. Raw output of the runs reported in the paper, copied unchanged from the testbed's `runs/` folder.
+Version {version}. DOI: https://doi.org/10.5281/zenodo.25108389. Raw output of the runs reported in the paper, copied unchanged from the testbed's `runs/` folder.
 Code, fixtures and analysis scripts: https://github.com/MouhammadMansour/a2a-task-auth
 (`docs/reproducibility.md` gives the command and commit behind each run).
 

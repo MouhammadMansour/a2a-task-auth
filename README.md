@@ -95,7 +95,7 @@ do not answer the same way twice; the reported numbers are exact for the recorde
 
 ## Run data
 The raw output of the eight runs behind the paper (traces, decisions, receipts; about 17 MB zipped) is published
-separately as a data archive: [Zenodo DOI to be added]. Unzip it into `runs/` to rerun the analysis scripts.
+separately as a data archive: [doi:10.5281/zenodo.25108389](https://doi.org/10.5281/zenodo.25108389). Unzip it into `runs/` to rerun the analysis scripts.
 `tools/package_run_data.py` builds that archive from a local `runs/` folder.
 
 ## Paper

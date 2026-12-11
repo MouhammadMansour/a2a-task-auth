@@ -45,7 +45,7 @@ On this laptop Windows reserved 9403–9502 after a restart, so tests and runs u
 ## The runs behind the paper
 Every run directory records its commit, a dirty-tree flag, code and config hashes, package versions, fixture hashes,
 the model profile and the model cost (`run_meta.json`). Run data is not in the git repository (`runs/` is ignored);
-the eight runs below are published as one archive ([Zenodo DOI to be added]), built with
+the eight runs below are published as one archive ([doi:10.5281/zenodo.25108389](https://doi.org/10.5281/zenodo.25108389)), built with
 `python tools/package_run_data.py` (files copied unchanged, plus a README and SHA-256 checksums).
 
 | Paper part | Run directory | Commit | Command (from the repo root, `.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment` + …) |
