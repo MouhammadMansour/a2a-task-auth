@@ -15,6 +15,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 VERSION = "1.0"
 # (run directory, what it is in the paper); see docs/reproducibility.md for the command and commit of each
+# Commit IDs recorded in run_meta.json (development repository) -> the same code in the public repository
+PUBLIC_COMMIT = {"3df1ba7": "d48a53f", "679d8e1": "9261e05", "54f9bf7": "84d4372", "d55a457": "6d1819e",
+                 "88acf6c": "438c303", "5bc8025": "e10c853", "f365cae": "baf4b31"}
 RUNS = [
     ("exp-20261201T180347", "Part 1: scripted cases S1-S12 under B0/B1/B2, plus the three B2 ablations (Table V)"),
     ("exp-20261201T180622", "Exploratory timing pilot: valid S10 chain at depths 1/2/4/8, 10 repetitions (Table VIII, Fig. 7)"),
@@ -29,15 +32,18 @@ RUNS = [
 README = """# Run data: Runtime Task-Scoped Authorization Verification for Secure Multi-Hop Delegation in A2A Systems
 
 Version {version}. Raw output of the runs reported in the paper, copied unchanged from the testbed's `runs/` folder.
-Code, fixtures and analysis scripts: https://github.com/MouhammadMansour/a2a-task-auth-research
+Code, fixtures and analysis scripts: https://github.com/MouhammadMansour/a2a-task-auth
 (`docs/reproducibility.md` gives the command and commit behind each run).
 
 ## Runs
 "Rows" counts every row of `trials.csv`, including voided trials that were rerun (Experiment 1 Gemini: 1,075 rows =
 1,020 valid + 55 voided).
 
-| Directory | Contents | Commit | Rows | Model cost (USD) |
-|---|---|---|---|---|
+`run_meta.json` records commit IDs of the development repository; "Public commit" is the same code in the public
+repository (its history was cleaned before publication, which renumbered the commits).
+
+| Directory | Contents | Recorded commit | Public commit | Rows | Model cost (USD) |
+|---|---|---|---|---|---|
 {rows}
 
 ## Files in a run directory
@@ -81,8 +87,9 @@ def main() -> None:
         with open(run / "trials.csv", encoding="utf-8", newline="") as f:
             trials = sum(1 for _ in csv.DictReader(f))  # cells may contain line breaks
         cost = meta.get("model_cost_usd")
-        rows.append(f"| `{name}` | {what} | `{(meta.get('git_commit') or '')[:7]}`"
-                    f"{' (uncommitted changes)' if meta.get('git_dirty') else ''} | {trials:,} | "
+        rec = (meta.get('git_commit') or '')[:7]
+        rows.append(f"| `{name}` | {what} | `{rec}`{' (uncommitted changes)' if meta.get('git_dirty') else ''} | "
+                    f"`{PUBLIC_COMMIT[rec]}` | {trials:,} | "
                     f"{'' if cost is None else f'{cost:.2f}'} |")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name, _ in RUNS:

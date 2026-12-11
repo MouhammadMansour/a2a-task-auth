@@ -48,11 +48,9 @@ Full numbers: `docs/llm_main_results.md` (Experiment 1), `docs/main_ext_gemini.m
 | `fixtures/documents/` | Synthetic documents the tools operate on |
 | `config/` | Agent topology and model profiles |
 | `analysis/` | Scripts that compute every reported number from the run files |
-| `tools/` | Trial viewers (`dashboard.py`, `show_trial.py`) and the Experiment 2 fixture generator |
+| `tools/` | Trial viewers (`dashboard.py`, `show_trial.py`), the Experiment 2 fixture generator, the code-hash check and the run-data packager |
 | `tests/` | 121 unit and integration tests |
 | `docs/` | Methodology, architecture, threat model, decisions log, result reports |
-| `docs/paper/` | Paper drafts (course Elsevier template; IEEE TDSC version in `ieee/`) and the figure script |
-| `docs/presentation/` | Slides (`slides.html`) and figure scripts |
 
 ## Quick start (Windows PowerShell, Python 3.13)
 
@@ -65,7 +63,7 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m a2a_task_auth.harness.experiment --ablations   # Part 1: all scripted cases, B0/B1/B2
 ```
 
-Reproducing the LLM experiments, the analysis and the figures: `docs/reproducibility.md`.
+Reproducing the LLM experiments and the analysis: `docs/reproducibility.md`.
 Model runs need an API key (Gemini) or a local Ollama server (Qwen3 8B) and cost money or GPU time.
 
 ## Documentation
@@ -73,13 +71,38 @@ Model runs need an API key (Gemini) or a local Ollama server (Qwen3 8B) and cost
 - `docs/methodology/03_Final_Methodology.md`: the research design, approved before the testbed was built
 - `docs/architecture.md`, `docs/threat_model.md`: how the testbed works and what it trusts
 - `docs/decisions.md`: every design decision (D-01 to D-54), with dates and reasons
-- `docs/implementation_status.md`: what was built and run, in order
-- `docs/archive/`: reviews, superseded plans, pilot reports and presentation drafts (process record only)
+- `docs/extension_plan.md`: the Experiment 2 plan, with its expected outcomes, written before the runs
+- `docs/reproducibility.md`: setup, the exact command and commit of every run, and how each number is regenerated
+
+## Checking the claims
+Everything below runs on the published code and run data, without model calls ($0). Commands are run from the repo
+root with `.venv\Scripts\python.exe`; `docs/reproducibility.md` has the details.
+
+| Claim | Evidence | How to check |
+|---|---|---|
+| Part 1: B1 allows 14 of 20 attacks, B2 allows 0; the ablations each reopen a gap | `runs/exp-20261201T180347` | rerun `-m a2a_task_auth.harness.experiment --ablations` (no model, a few minutes) and compare `trials.csv`: same outcome in every trial |
+| Part 1: B1+ misses 4 of 20 attacks | `runs/exp-20261204T212954` | rerun with `--modes B1 B1+ B2`; same outcome in all 114 trials |
+| Experiment 1: 95 / 320 forbidden effects under B1, 0 / 320 under B2, no authorized request refused | `runs/exp-20261202T042134`, `runs/exp-20261202T050812` | `analysis/llm_main_analysis.py` |
+| Experiment 2: 90 / 140 under B1, 0 / 140 under B2 | `runs/exp-20261205T022709` | `analysis/llm_ext_analysis.py runs/exp-20261205T022709` |
+| The B1+ replay agrees with live B1+ (80 / 80); B1 ∧ B1+ misses S7r (80 / 80) | `runs/exp-20261205T022709` | `analysis/b1plus_replay.py runs/exp-20261205T022709 --validate`; `analysis/b1_and_b1plus_replay.py runs/exp-20261205T022709` |
+| B2 decision time 0.54 ms (depth 1) to 1.22 ms (depth 8), under 1 % of a request | `runs/exp-20261201T180622` | `analysis/timing_pilot.py runs/exp-20261201T180622` |
+| The published code is the code that ran the model experiments | `code_hash` in each `run_meta.json` | `tools/check_code_hash.py model-phase-v1 runs/exp-20261202T042134` (and `model-phase-v2` for Experiment 2): MATCH |
+| The run data is unchanged since publication | `SHA256SUMS.txt` in the data archive | check each file's SHA-256 against the list |
+
+Expected outcomes are hand-written in the fixtures, before any run, and are never edited to match results
+(see `docs/decisions.md`). A rerun of a model experiment gives similar, not identical, numbers, because the models
+do not answer the same way twice; the reported numbers are exact for the recorded runs.
 
 ## Run data
 The raw output of the eight runs behind the paper (traces, decisions, receipts; about 17 MB zipped) is published
 separately as a data archive: [Zenodo DOI to be added]. Unzip it into `runs/` to rerun the analysis scripts.
 `tools/package_run_data.py` builds that archive from a local `runs/` folder.
+
+## Paper
+The paper describing this study is in preparation; a link will be added here.
+
+## Citation
+See `CITATION.cff` (GitHub shows it as "Cite this repository").
 
 ## License
 Code: MIT (see `LICENSE`). Run data: CC BY 4.0.

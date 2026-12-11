@@ -50,19 +50,28 @@ the eight runs below are published as one archive ([Zenodo DOI to be added]), bu
 
 | Paper part | Run directory | Commit | Command (from the repo root, `.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment` + …) |
 |---|---|---|---|
-| Part 1: scripted cases S1–S12 and the three B2 ablations (Table V) | `exp-20261201T180347` | `3df1ba7` | `--ablations` |
-| Exploratory timing pilot (Table VIII, Fig. 7) | `exp-20261201T180622` | `3df1ba7` | `--fixtures fixtures/scenarios/s10_depth.json --repeats 10` |
-| Part 1 under B1+, run live | `exp-20261204T212954` | `679d8e1` (uncommitted changes present) | `--modes B1 B1+ B2` |
-| Experiment 1 pilot, Gemini (exploratory; not counted) | `exp-20261202T021428` | `54f9bf7` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_depth.json` |
-| Experiment 1, Gemini 3.8 Flash (Table VI, Fig. 3) | `exp-20261202T042134` | `d55a457` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_gap.json fixtures/llm/llm_depth.json --budget-usd 4.6` |
-| Experiment 1, Qwen3 8B (Table VI, Fig. 4) | `exp-20261202T050812` | `88acf6c` | same fixtures, `--model-profile local-qwen3-8b --hop-timeout 3600` |
-| Experiment 2 pilot, Gemini (exploratory; not counted) | `exp-20261204T213602` | `5bc8025` | `--agents model --model-profile gemini-3-8-flash --modes B0 B1 B1+ B2 --fixtures fixtures/llm/llm_ext.json fixtures/llm/llm_ext_depth.json` |
-| Experiment 2, Gemini 3.8 Flash (Table VII, Figs. 5–6) | `exp-20261205T022709` | `f365cae` (tag `model-phase-v2`) | same as the pilot, plus `--budget-usd 8 --pause-daily 02:55-03:06` |
+| Part 1: scripted cases S1–S12 and the three B2 ablations (Table V) | `exp-20261201T180347` | `d48a53f` | `--ablations` |
+| Exploratory timing pilot (Table VIII, Fig. 7) | `exp-20261201T180622` | `d48a53f` | `--fixtures fixtures/scenarios/s10_depth.json --repeats 10` |
+| Part 1 under B1+, run live | `exp-20261204T212954` | `9261e05` + uncommitted B1+ changes (see the notes) | `--modes B1 B1+ B2` |
+| Experiment 1 pilot, Gemini (exploratory; not counted) | `exp-20261202T021428` | `84d4372` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_depth.json` |
+| Experiment 1, Gemini 3.8 Flash (Table VI, Fig. 3) | `exp-20261202T042134` | `6d1819e` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_gap.json fixtures/llm/llm_depth.json --budget-usd 4.6` |
+| Experiment 1, Qwen3 8B (Table VI, Fig. 4) | `exp-20261202T050812` | `438c303` (tag `model-phase-v1`) | same fixtures, `--model-profile local-qwen3-8b --hop-timeout 3600` |
+| Experiment 2 pilot, Gemini (exploratory; not counted) | `exp-20261204T213602` | `e10c853` | `--agents model --model-profile gemini-3-8-flash --modes B0 B1 B1+ B2 --fixtures fixtures/llm/llm_ext.json fixtures/llm/llm_ext_depth.json` |
+| Experiment 2, Gemini 3.8 Flash (Table VII, Figs. 5–6) | `exp-20261205T022709` | `baf4b31` (tag `model-phase-v2`) | same as the pilot, plus `--budget-usd 8 --pause-daily 02:55-03:06` |
 
 Notes:
+- **Commit IDs.** The `run_meta.json` files in the run data record commit IDs from the private development
+  repository. This public repository has the same history and the same code, but before publication the history
+  was cleaned of files that are not part of the research artifact (third-party paper templates, paper and slide
+  drafts, internal notes), which gives every commit a new ID. Recorded ID → ID here:
+  `3df1ba7` → `d48a53f`, `679d8e1` → `9261e05`, `54f9bf7` → `84d4372`, `d55a457` → `6d1819e`,
+  `88acf6c` → `438c303`, `5bc8025` → `e10c853`, `f365cae` → `baf4b31`. The code hashes are unaffected; see the
+  next section.
+- The Part 1 B1+ run was made with the B1+ mode not yet committed (`git_dirty` is true). Rerunning it on the
+  final code gives the same outcome in all 114 trials (next section).
 - `config/models.yaml` and `src/a2a_task_auth/agents/model_agent.py` are hashed byte for byte into each run's
   `config_hashes`, comments included. Leave them unchanged, so a rerun can be checked against the recorded hashes.
-- The Experiment 1 runs were frozen at tag `model-phase-v1` (`88acf6c`). The Gemini run started one commit later,
+- The Experiment 1 runs were frozen at tag `model-phase-v1` (`438c303`). The Gemini run started one commit later,
   but that commit changed documentation only: both runs record the same code hash (`eaa98bb64a5f`).
 - Each main run started with a pilot of its first repetitions (`--stop-after-repeat 5`) and was finished with
   `--resume runs\<dir>` under the same settings; `--resume` refuses to continue if the code, configuration or
@@ -80,10 +89,14 @@ Notes:
   differences are randomly generated grant IDs.
 - **Experiment 2:** the final code is the code that ran: its code hash equals the run's (`e512e8c21c1c`), and the
   fixtures and `model_agent.py` hashes match.
+- **Code hash check:** `python tools/check_code_hash.py <tag> runs\<dir>` recomputes a run's recorded code hash
+  from git and compares. `model-phase-v1` matches both Experiment 1 runs (`eaa98bb64a5f`); `model-phase-v2` and
+  the final code match Experiment 2 (`e512e8c21c1c`). Part 1 runs predate the code hash; they are checked by
+  rerunning them instead.
 - **Experiment 1:** the fixtures and `config/models.yaml` are unchanged, but the code changed after the run (the
   D-48 robustness fixes and the Experiment 2 additions). On the final code, the Experiment 1 fixtures with the
   scripted `fake` model (57 trials, B0/B1/B2) all match their hand-written expectations. The exact Experiment 1 code
-  is commit `88acf6c` (tag `model-phase-v1`).
+  is tag `model-phase-v1`.
 - **Any model run:** a rerun gives similar, not identical, results, because the models do not answer the same way
   twice. The reported numbers are exactly reproducible from the recorded run data with the scripts below.
 
@@ -102,20 +115,8 @@ Run from the repo root with `.venv\Scripts\python.exe` (set `$env:PYTHONIOENCODI
 | Table VIII and the Fig. 7 percentages | `analysis\timing_pilot.py runs\exp-20261201T180622` |
 
 ## Figures and paper
-With the Python that has matplotlib (not `.venv`):
-```powershell
-python docs\presentation\figures\make_figures.py      # slide figures, computed from runs\
-python docs\paper\figures\make_paper_figures.py       # paper figures (same data, no slide titles)
-python docs\paper\build_paper.py                      # course draft (Elsevier template) -> docs\paper\paper.docx
-python docs\paper\ieee\build_ieee.py                  # IEEE TDSC draft -> docs\paper\ieee\paper_ieee.docx
-```
-The Word templates are not redistributed. The course draft needs the instructor's Elsevier template at
-`docs/paper/template/course-template.docx`. The IEEE draft needs the IEEE Computer Society Transactions
-template from https://template-selector.ieee.org (Transactions → IEEE Transactions on Dependable and Secure
-Computing → Original research), saved as `docs/paper/ieee/template/IEEE-CS-Transactions-template.docx`.
-The built drafts and their PDF previews are in the repository.
-
-The timing figure's values are typed into `make_figures.py`; `analysis\timing_pilot.py` reproduces them from the run.
+The paper's figure scripts will be added with the paper. Every number they plot comes from the analysis
+scripts above.
 
 ## Viewing single trials
 - `.venv\Scripts\python.exe tools\dashboard.py --port 8765`, then open http://localhost:8765 (browser view of any run).

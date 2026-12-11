@@ -1,4 +1,4 @@
-"""Exploratory timing pilot (paper Table VIII, Fig. 7; docs/implementation_status.md). $0, reads run files only.
+"""Exploratory timing pilot (paper Table VIII, Fig. 7). $0, reads run files only.
 
 Input: a scripted S10 depth run with repeats, e.g. runs/exp-20261201T180622 (10 repeats per depth and mode).
 Uses the valid-chain (control) trials and drops the first repetition (warm-up). Reports, per depth and mode, the

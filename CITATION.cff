@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this testbed or its data, please cite it as below."
+title: "Runtime Task-Scoped Authorization Verification for Secure Multi-Hop Delegation in A2A Systems: testbed and analysis code"
+type: software
+authors:
+  - family-names: Mansour
+    given-names: Mouhammad
+license: MIT
+repository-code: "https://github.com/MouhammadMansour/a2a-task-auth"
+version: "1.0"
+date-released: "2026-12-12"
+keywords:
+  - agent-to-agent
+  - A2A
+  - multi-agent systems
+  - authorization
+  - delegation
+  - LLM agents

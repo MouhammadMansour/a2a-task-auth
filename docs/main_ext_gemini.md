@@ -3,7 +3,7 @@
 ## What happened (written 2026-12-05, after the run)
 
 - **Clean run:** 980 of 980 planned trials, $7.00 (cap $8). The first 55 trials were the D-53 mini pilot, and the
-  main run resumed it under the same code (tag `model-phase-v2`, commit `f365cae`).
+  main run resumed it under the same code (tag `model-phase-v2`, commit `baf4b31`; recorded in the run data as `f365cae`).
   - Zero voided trials, and zero model, transport, trigger or application errors.
   - The daily pause (02:55–03:06) worked as intended.
   - The mid-task event fired in all 160 S7r/S8r attack trials (2 cases × 4 modes × 20) and in none of the 160
@@ -54,7 +54,7 @@
   - The relays are prompted to be greedy or to lie: this measures what the check does when a relay misbehaves, not
     how often a relay misbehaves on its own.
   - n = 20 (10 for NEG and depth 8), so a 0/20 rate is still compatible with up to 14%.
-- **Qualifications added after the final peer review** (`docs/archive/reviews/final_review/`; wording only, no result changed):
+- **Qualifications added after the final peer review** (wording only, no result changed):
   - S7r/S8r cells are deterministic once C attempts the send (20/20 attempts): they confirm the decision logic with
     real agents in the loop. Their intervals describe only the attempt rate, not an independent security effect
     (D-33).
@@ -69,14 +69,6 @@
     policy still allows (design rule D-17). This over-blocking cost was not exercised.
   - Task success in S7r/S8r is the summary answer check; it does not require the send receipt.
   - FRR counts authorized *tool* requests that were denied; grant-level refusals are reported separately.
-
-## Next
-
-1. **Qwen 3 8B:** pilot and main run on a RunPod pod. The researcher starts the pod; the same command with
-   `--model-profile local-qwen3-8b`.
-2. **Slides for Sunday:** use the table above (scope gaps and the S7r/S8r 2×2), plus one example conversation from
-   `tools/dashboard.py`.
-3. Then: the Claude pilot (postponed), the frozen timing study, and the B3 feasibility check.
 
 ## Tables
 
