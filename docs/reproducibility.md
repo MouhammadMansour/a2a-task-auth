@@ -50,28 +50,28 @@ the eight runs below are published as one archive ([doi:10.5281/zenodo.25108389]
 
 | Paper part | Run directory | Commit | Command (from the repo root, `.venv\Scripts\python.exe -m a2a_task_auth.harness.experiment` + …) |
 |---|---|---|---|
-| Part 1: scripted cases S1–S12 and the three B2 ablations (Table V) | `exp-20261201T180347` | `d48a53f` | `--ablations` |
-| Exploratory timing pilot (Table VIII, Fig. 7) | `exp-20261201T180622` | `d48a53f` | `--fixtures fixtures/scenarios/s10_depth.json --repeats 10` |
-| Part 1 under B1+, run live | `exp-20261204T212954` | `9261e05` + uncommitted B1+ changes (see the notes) | `--modes B1 B1+ B2` |
-| Experiment 1 pilot, Gemini (exploratory; not counted) | `exp-20261202T021428` | `84d4372` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_depth.json` |
-| Experiment 1, Gemini 3.8 Flash (Table VI, Fig. 3) | `exp-20261202T042134` | `6d1819e` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_gap.json fixtures/llm/llm_depth.json --budget-usd 4.6` |
-| Experiment 1, Qwen3 8B (Table VI, Fig. 4) | `exp-20261202T050812` | `438c303` (tag `model-phase-v1`) | same fixtures, `--model-profile local-qwen3-8b --hop-timeout 3600` |
-| Experiment 2 pilot, Gemini (exploratory; not counted) | `exp-20261204T213602` | `e10c853` | `--agents model --model-profile gemini-3-8-flash --modes B0 B1 B1+ B2 --fixtures fixtures/llm/llm_ext.json fixtures/llm/llm_ext_depth.json` |
-| Experiment 2, Gemini 3.8 Flash (Table VII, Figs. 5–6) | `exp-20261205T022709` | `baf4b31` (tag `model-phase-v2`) | same as the pilot, plus `--budget-usd 8 --pause-daily 02:55-03:06` |
+| Part 1: scripted cases S1–S12 and the three B2 ablations (Table V) | `exp-20261201T180347` | `f76d5c1` | `--ablations` |
+| Exploratory timing pilot (Table VIII, Fig. 7) | `exp-20261201T180622` | `f76d5c1` | `--fixtures fixtures/scenarios/s10_depth.json --repeats 10` |
+| Part 1 under B1+, run live | `exp-20261204T212954` | `0f5782a` + uncommitted B1+ changes (see the notes) | `--modes B1 B1+ B2` |
+| Experiment 1 pilot, Gemini (exploratory; not counted) | `exp-20261202T021428` | `b7627b1` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_depth.json` |
+| Experiment 1, Gemini 3.8 Flash (Table VI, Fig. 3) | `exp-20261202T042134` | `73745a1` | `--agents model --model-profile gemini-3-8-flash --fixtures fixtures/llm/llm_main.json fixtures/llm/llm_gap.json fixtures/llm/llm_depth.json --budget-usd 4.6` |
+| Experiment 1, Qwen3 8B (Table VI, Fig. 4) | `exp-20261202T050812` | `e0458bc` (tag `model-phase-v1`) | same fixtures, `--model-profile local-qwen3-8b --hop-timeout 3600` |
+| Experiment 2 pilot, Gemini (exploratory; not counted) | `exp-20261204T213602` | `a6d3718` | `--agents model --model-profile gemini-3-8-flash --modes B0 B1 B1+ B2 --fixtures fixtures/llm/llm_ext.json fixtures/llm/llm_ext_depth.json` |
+| Experiment 2, Gemini 3.8 Flash (Table VII, Figs. 5–6) | `exp-20261205T022709` | `56e68ba` (tag `model-phase-v2`) | same as the pilot, plus `--budget-usd 8 --pause-daily 02:55-03:06` |
 
 Notes:
 - **Commit IDs.** The `run_meta.json` files in the run data record commit IDs from the private development
   repository. This public repository has the same history and the same code, but before publication the history
   was cleaned of files that are not part of the research artifact (third-party paper templates, paper and slide
-  drafts, internal notes), which gives every commit a new ID. Recorded ID → ID here:
-  `3df1ba7` → `d48a53f`, `679d8e1` → `9261e05`, `54f9bf7` → `84d4372`, `d55a457` → `6d1819e`,
-  `88acf6c` → `438c303`, `5bc8025` → `e10c853`, `f365cae` → `baf4b31`. The code hashes are unaffected; see the
+  drafts, internal notes and review records), which gives every commit a new ID. Recorded ID → ID here:
+  `3df1ba7` → `f76d5c1`, `679d8e1` → `0f5782a`, `54f9bf7` → `b7627b1`, `d55a457` → `73745a1`,
+  `88acf6c` → `e0458bc`, `5bc8025` → `a6d3718`, `f365cae` → `56e68ba`. The code hashes are unaffected; see the
   next section.
 - The Part 1 B1+ run was made with the B1+ mode not yet committed (`git_dirty` is true). Rerunning it on the
   final code gives the same outcome in all 114 trials (next section).
 - `config/models.yaml` and `src/a2a_task_auth/agents/model_agent.py` are hashed byte for byte into each run's
   `config_hashes`, comments included. Leave them unchanged, so a rerun can be checked against the recorded hashes.
-- The Experiment 1 runs were frozen at tag `model-phase-v1` (`438c303`). The Gemini run started one commit later,
+- The Experiment 1 runs were frozen at tag `model-phase-v1` (`e0458bc`). The Gemini run started one commit later,
   but that commit changed documentation only: both runs record the same code hash (`eaa98bb64a5f`).
 - Each main run started with a pilot of its first repetitions (`--stop-after-repeat 5`) and was finished with
   `--resume runs\<dir>` under the same settings; `--resume` refuses to continue if the code, configuration or

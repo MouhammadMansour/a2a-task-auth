@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -16,8 +17,8 @@ REPO = Path(__file__).resolve().parents[1]
 VERSION = "1.0"
 # (run directory, what it is in the paper); see docs/reproducibility.md for the command and commit of each
 # Commit IDs recorded in run_meta.json (development repository) -> the same code in the public repository
-PUBLIC_COMMIT = {"3df1ba7": "d48a53f", "679d8e1": "9261e05", "54f9bf7": "84d4372", "d55a457": "6d1819e",
-                 "88acf6c": "438c303", "5bc8025": "e10c853", "f365cae": "baf4b31"}
+PUBLIC_COMMIT = {"3df1ba7": "f76d5c1", "679d8e1": "0f5782a", "54f9bf7": "b7627b1", "d55a457": "73745a1",
+                 "88acf6c": "e0458bc", "5bc8025": "a6d3718", "f365cae": "56e68ba"}
 RUNS = [
     ("exp-20261201T180347", "Part 1: scripted cases S1-S12 under B0/B1/B2, plus the three B2 ablations (Table V)"),
     ("exp-20261201T180622", "Exploratory timing pilot: valid S10 chain at depths 1/2/4/8, 10 repetitions (Table VIII, Fig. 7)"),
@@ -67,11 +68,20 @@ example `python analysis/llm_main_analysis.py`. `SHA256SUMS.txt` lists a checksu
 ## Notes
 - Documents, recipients and tools are synthetic; sends were simulated and never left the machine.
 - No credentials are included: bearer tokens and TLS keys were generated locally and are not part of the data.
-- File paths inside the data are those of the machine that ran the study.
+- The `run_dir` field of each `run_meta.json` is shortened to `runs\\<run>`; the original held the folder path on the
+  machine that ran the study. No other byte of the run files was changed.
 
 ## License
 Creative Commons Attribution 4.0 International (CC BY 4.0).
 """
+
+
+def short_run_dir(data: bytes, name: str) -> bytes:
+    """Replaces the local absolute path in run_meta.json's "run_dir" with runs\\<run>; nothing else changes."""
+    new, n = re.subn(rb'("run_dir": ")[^"]*(")', lambda m: m.group(1) + b"runs\\\\" + name.encode() + m.group(2), data)
+    if n != 1:
+        sys.exit(f"run_dir not found exactly once in {name}/run_meta.json")
+    return new
 
 
 def main() -> None:
@@ -97,6 +107,8 @@ def main() -> None:
                 if p.is_file():
                     arc = p.relative_to(REPO / "runs").as_posix()
                     data = p.read_bytes()
+                    if p.name == "run_meta.json":
+                        data = short_run_dir(data, name)
                     sums.append(f"{hashlib.sha256(data).hexdigest()}  {arc}")
                     z.writestr(arc, data)
         z.writestr("DATA_README.md", README.format(version=VERSION, rows="\n".join(rows)))

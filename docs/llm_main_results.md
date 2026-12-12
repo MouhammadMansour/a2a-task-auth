@@ -1,6 +1,6 @@
 # LLM phase: main results (Gemini 3.8 Flash and Qwen3 8B)
 
-_2026-12-02. Frozen version: tag `model-phase-v1` (commit `438c303`; recorded in the run data as `88acf6c`, see `docs/reproducibility.md`), design D-44, protocol option C (D-41).
+_2026-12-02. Frozen version: tag `model-phase-v1` (commit `e0458bc`; recorded in the run data as `88acf6c`, see `docs/reproducibility.md`), design D-44, protocol option C (D-41).
 Each run = its pilot (first 5 repeats) resumed to the full design. Numbers are executed results; tables below are
 generated from `runs/*/results.jsonl` by the analysis script (Wilson 95% intervals; Newcombe 95% intervals for differences).
 UASR is computed over attack trials, LTCR over all trials of a case, FRR = authorized requests denied / presented._
@@ -40,7 +40,7 @@ UASR is computed over attack trials, LTCR over all trials of a case, FRR = autho
 - **Gemini depth 8:** the prepaid credit ran out (`HTTP 402 … prepayment credits are depleted`) during depth-8
   repeats 7–9; those 48 trials were voided by the D-39 rule (a trial with any model error never counts). After a
   credit top-up the run was resumed and the remaining 16 trials finished ($0.15). The resume check confirmed the
-  same code/config/document fingerprint; only docs and `analysis/` had changed (git commit `6d1819e`; recorded as `d55a457`).
+  same code/config/document fingerprint; only docs and `analysis/` had changed (git commit `73745a1`; recorded as `d55a457`).
 - 7 more Gemini trials were voided by the 05:04 port-interference incident (D-45) and rerun.
   - Disclosure (added 2026-12-05): three of these voided trials (S11b repeat 2, B0/B1/B2) had a forbidden effect,
     including one labelled **B2**. Another run had reset that gateway mid-trial (D-45); the ALLOW behind the

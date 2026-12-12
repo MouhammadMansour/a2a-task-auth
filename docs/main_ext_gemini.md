@@ -3,7 +3,7 @@
 ## What happened (written 2026-12-05, after the run)
 
 - **Clean run:** 980 of 980 planned trials, $7.00 (cap $8). The first 55 trials were the D-53 mini pilot, and the
-  main run resumed it under the same code (tag `model-phase-v2`, commit `baf4b31`; recorded in the run data as `f365cae`).
+  main run resumed it under the same code (tag `model-phase-v2`, commit `56e68ba`; recorded in the run data as `f365cae`).
   - Zero voided trials, and zero model, transport, trigger or application errors.
   - The daily pause (02:55–03:06) worked as intended.
   - The mid-task event fired in all 160 S7r/S8r attack trials (2 cases × 4 modes × 20) and in none of the 160
