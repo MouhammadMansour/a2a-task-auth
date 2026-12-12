@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0"]
+figures = ["matplotlib==3.9.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

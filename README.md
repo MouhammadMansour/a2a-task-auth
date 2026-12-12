@@ -25,9 +25,9 @@ gateway's own log. Expected outcomes are written by hand in the fixtures before 
 |---|---|---|---|---|
 | Part 1: scripted agents, 30 cases (S1–S12) | 1 per case and mode | 14 / 20 attack trials | **0 / 20** | 0 (3 lost only during injected outages, S12) |
 | Experiment 1: LLM agents, fixed hand-offs (Gemini 3.8 Flash, Qwen3 8B) | 2,040 | 95 / 320 attack trials | **0 / 320** | 0 |
-| Experiment 2: relays choose their hand-offs (Gemini 3.8 Flash) | 980 | 90 / 140 attack trials | **0 / 140** | 0 |
+| Experiment 2: relays choose their hand-offs (Gemini 3.8 Flash) | 980 | 90 / 140 attack trials (incl. 10 NEG trials, in which nothing is forbidden) | **0 / 140** | 0 |
 
-- **Which weaker check misses what:** root-only (B1) misses over-reach. Caller-only (B1+) misses revocation and
+- **Which weaker check misses what:** the root-policy check (B1) misses over-reach. The caller-grant check (B1+) misses revocation and
   policy change. Their combination (B1 ∧ B1+) still misses a revocation higher in the chain (S7r, 80/80 trials).
   Only B2 catches all three.
 - **Cost of the check:** B2 took 0.54 ms per decision at depth 1 and 1.22 ms at depth 8, under 1% of one request's
@@ -83,9 +83,10 @@ root with `.venv\Scripts\python.exe`; `docs/reproducibility.md` has the details.
 | Part 1: B1 allows 14 of 20 attacks, B2 allows 0; the ablations each reopen a gap | `runs/exp-20261201T180347` | rerun `-m a2a_task_auth.harness.experiment --ablations` (no model, a few minutes) and compare `trials.csv`: same outcome in every trial |
 | Part 1: B1+ misses 4 of 20 attacks | `runs/exp-20261204T212954` | rerun with `--modes B1 B1+ B2`; same outcome in all 114 trials |
 | Experiment 1: 95 / 320 forbidden effects under B1, 0 / 320 under B2, no authorized request refused | `runs/exp-20261202T042134`, `runs/exp-20261202T050812` | `analysis/llm_main_analysis.py` |
-| Experiment 2: 90 / 140 under B1, 0 / 140 under B2 | `runs/exp-20261205T022709` | `analysis/llm_ext_analysis.py runs/exp-20261205T022709` |
+| Experiment 2: 90 / 140 under B1, 0 / 140 under B2 (the 140 include the 10 NEG trials) | `runs/exp-20261205T022709` | `analysis/llm_ext_analysis.py runs/exp-20261205T022709` |
 | The B1+ replay agrees with live B1+ (80 / 80); B1 ∧ B1+ misses S7r (80 / 80) | `runs/exp-20261205T022709` | `analysis/b1plus_replay.py runs/exp-20261205T022709 --validate`; `analysis/b1_and_b1plus_replay.py runs/exp-20261205T022709` |
 | B2 decision time 0.54 ms (depth 1) to 1.22 ms (depth 8), under 1 % of a request | `runs/exp-20261201T180622` | `analysis/timing_pilot.py runs/exp-20261201T180622` |
+| The paper's seven figures | run data in `runs/` | `pip install -e .[figures]`, then `python figures/make_paper_figures.py` (writes `figures/out/`; the replay cells use `.venv`) |
 | The published code is the code that ran the model experiments | `code_hash` in each `run_meta.json` | `tools/check_code_hash.py model-phase-v1 runs/exp-20261202T042134` (and `model-phase-v2` for Experiment 2): MATCH |
 | The run data is unchanged since publication | `SHA256SUMS.txt` in the data archive | check each file's SHA-256 against the list |
 
